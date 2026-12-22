@@ -1,23 +1,16 @@
 {
   "name": "directorydoctor-review-ui",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.2.0",
   "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "dev": "vite ui",
+    "test": "node --test tests/*.test.mjs",
+    "build": "npm test && node build.mjs",
     "preview": "vite preview"
   },
-  "dependencies": {
-    "lucide-react": "^0.468.0",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0"
-  },
   "devDependencies": {
-    "@types/react": "^19.0.0",
-    "@types/react-dom": "^19.0.0",
-    "@vitejs/plugin-react": "^4.3.4",
-    "typescript": "~5.7.3",
+    "jsdom": "^26.1.0",
     "vite": "^6.0.5"
   }
 }

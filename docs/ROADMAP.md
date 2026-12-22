@@ -1,17 +1,14 @@
 # Development roadmap
 
-## Landed in first feature branch
+## Available now
 
-- [x] Initial product requirements and UX description
-- [x] React/Vite review prototype with fictitious examples
-- [x] Grouped change queue, paths, action tags, subtree visualisation, filters and reviewer notes
-- [x] Approve & Next, Request Changes & Next, Reject & Next keyboard support
-- [x] Read-only Go planner domain with preview and safety validation unit tests
-- [x] JSON schema design and starter CI workflow
+- [x] Approved standalone interface with inline editing, review queue, aligned diff, activity and settings
+- [x] Demo merge decisions and v0.1 JSON export and import
+- [x] Browser DOM tests and separate read-only Go planner tests
 
 ## Next (small PRs)
 
-- [ ] Migrate frontend into Wails v3 generated React TypeScript desktop scaffold, using a current supported Go toolchain
+- [ ] Serve frontend/dist in Wails and implement the [read-only adapter](BACKEND_HANDOFF.md)
 - [ ] Go local filesystem inventory provider: symlink/junction policy, Unicode, inaccessible folders, stable identity fingerprint
 - [ ] Store/read immutable snapshots and plan revisions in SQLite
 - [ ] Pure virtual-tree projector (source → proposed) with destination collision and hierarchy tests

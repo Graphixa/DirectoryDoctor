@@ -1,7 +1,7 @@
 # DirectoryDoctor — Product Requirements Specification
 
 Status: **Initial specification / proposed design** · 22 December 2026  
-Owner: Graphixa · Primary platform: Windows desktop · Target stack: Go + Wails v3 + React/TypeScript + SQLite
+Owner: Graphixa · Primary platform: Windows desktop · Target stack: Go + Wails v3 + static web UI + SQLite
 
 ## 1. Purpose
 
@@ -35,38 +35,13 @@ Initial providers are local/NTFS and Windows network shares; Google Shared Drive
 
 ## 4. UX: scale from three changes to thirty thousand
 
-### 4.1 Primary layout
+### 4.1 Approved layout
 
-- **Top command bar:** workspace, provider, immutable snapshot ID, scan freshness, export plan, preflight/run actions (disabled until engine exists).
-- **Left change explorer:** search, filters, saved views and a nested operation tree. Example:
-  ```text
-  ▾ Management / HR               18 proposed changes
-    ↗ #Candidates                 MOVE  •  125 nodes
-    ↗ #EMPLOYEE FILES/#TERMINATED MOVE  •  316 nodes  !
-    ▸ Letter Templates            SPLIT •  16 nodes
-  ▾ Document Library             7 proposed changes
-    ↗ Policy Register             MOVE  •  1 file
-    ◇ Employment Templates/Legacy ARCHIVE • 45 nodes
-  ```
-- **Centre diff:** current vs proposed tree and breadcrumb destination. Semantic colouring backed by icons/labels: move blue, add green, remove red, archive amber, rename purple, merge teal, delete high-risk red; never colour alone.
-- **Right details inspector** on wider windows, stacked below the diff at narrower widths: operation summary, in/out counts, expanded descendants, effective paths, excluded items, dependencies, permissions delta, warnings and review notes.
-- **Bottom pinned review toolbar:** Approve & Next, Request Changes & Next, Reject, Skip, Previous; queue progress, status and no-execute indication.
+[UI reference and walkthrough](UX_REVIEW.md) defines the current interface. Review pairs a filtered queue with an inline path editor and subtree inspector. Folder tree contains Current, Proposed and an aligned Diff. Activity and Settings handle review history and JSON exchange.
 
-### 4.2 The compact tree notation
+### 4.2 Comparison
 
-The user's compact proposed notation is adopted as an important secondary view. Each entry should be readable without expanding it:
-
-```text
-▾ HR                                  14 proposed operations
-  ↗ Letter Templates                   → Management/HR/Templates (Published)/Letters
-    └ 12 files + 2 folders             WHOLE SUBTREE  •  14 nodes
-  ✎ #TERMINATED                        → Former Employees
-    └ 47 records                       REQUIRES CLASSIFICATION
-  ◇ Employment Templates/Old          → Archive/Legacy
-    └ 45 nodes                         ARCHIVE / RETAIN
-```
-
-In tree view, show a destination suffix after the source title on hover/selection, and a shortened breadcrumb as needed. Full source and destination always available in details and via tooltip. For long paths, prioritise the common prefix collapse (e.g. `…/Management/HR`) plus the differing suffix; never clip the *differing* part.
+Pair each operation and its descendants across the same rows. Show missing parent levels with blank cells. Identify newly created ancestors separately from moves. Show both Move and Rename for a change of name and parent. Keep each recursive action as a single decision.
 
 ### 4.3 Review groups and approval semantics
 
@@ -120,7 +95,7 @@ In tree view, show a destination suffix after the source title on hover/selectio
 ## 6. Technical architecture
 
 ```text
-Wails v3 / React + TypeScript
+Wails v3 / HTML + CSS + JavaScript
    |-- Change explorer / tree diff / review toolbar
    |-- Plan editor & virtual-tree projector
    +-- Generated Go service bindings
@@ -173,13 +148,12 @@ Target final design: deterministic canonical serialisation of `operation ID + re
 
 ## 7. Initial and deferred scope
 
-### Initial prototype committed in this PR
-- Static React/Vite **interactive review experience** using fictitious data: grouped changes, search, filters, folder visual diff, descendant list, conflict badge, bulk eligible approvals, keyboard next, per-operation review notes and JSON export.
-- Pure Go planning domain types and validation/preview tests. No external dependencies for core planner tests.
-- Detailed UX/architecture/specification and example schema.
+### Approved prototype
+
+The standalone browser interface includes manual editing, simulated merges, aligned comparison trees and JSON exchange. The Go planner remains independent. See [integration gaps](BACKEND_HANDOFF.md). Additional requirements such as keyboard accelerators and batch approval are future scope.
 
 ### Explicitly not implemented yet
-- Wails v3 desktop app bootstrap/service bindings; React UI is currently browser-runnable via Vite.
+- Wails v3 desktop app bootstrap/service bindings; the browser UI runs locally.
 - Actual local directory scan, SQLite storage, virtual-tree projection, permissions discovery, cross-provider moves.
 - Google Drive OAuth/API integration, AI integration, MCP server, verified reversibility.
 - Executing file operations of any kind (intentionally absent).
