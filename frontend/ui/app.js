@@ -1,0 +1,164 @@
+const paths={Move:'M3 6h15l-4-4m4 4-4 4M21 18H6l4 4m-4-4 4-4',Rename:'M4 16 17 3l4 4L8 20l-5 1zM14 6l4 4',Archive:'M3 4h18v5H3zM5 9v12h14V9M10 13h4',folder:'M2 5h8l2 3h10v12H2z',file:'M5 2h9l5 5v15H5zM14 2v6h5',caret:'M9 6l6 6-6 6',ok:'M4 12l5 5L20 6',alert:'M12 3 2 21h20zM12 10v4m0 3v.2',tree:'M4 3v15h6M4 7h6M10 4h10v6H10zM10 15h10v6H10z',list:'M3 6h2m4 0h12M3 12h2m4 0h12M3 18h2m4 0h12',history:'M3 11a9 9 0 1 1 2 7M3 4v7h7m2-4v6l4 2',edit:'M12 5v14M5 12h14',reset:'M3 11a9 9 0 1 1 2 7M3 4v7h7'}
+const icon=k=>'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="'+paths[k]+'"/></svg>'
+const logo='<svg style="width:34px;height:34px" viewBox="0 0 32 32"><path fill="#54e2bc" d="M1 6Q1 3 4 3H13L17 8H28Q31 8 31 11V25Q31 28 28 28H4Q1 28 1 25Z"/><path stroke="#122139" stroke-width="4" d="M16 11v13M9.5 17.5h13"/></svg>'
+const seed=[
+['Move','Management/HR/Letter Templates','Management/HR/People/Letters','Keep standard letters together with the other people resources.','Letter of Offer.docx|Confirmation of Employment.docx|Welcome Letter.docx|Offboarding/Farewell Letter.docx|Offboarding/Exit Interview.docx'],
+['Rename','Management/HR/Employee Files','Management/HR/Employee Records','Use consistent wording for personnel records.','Current/Example A.pdf|Former/Example B.pdf'],
+['Archive','Management/HR/Old Contracts','Management/Archive/Old Contracts','Separate superseded templates from current agreements.','Template 2021.dotx|Template 2022.dotx'],
+['Move','Management/HR/Interview Guides','Management/HR/Recruitment/Interview Guides','Group hiring resources by task.','Admin.docx|Clinical.docx'],
+['Rename','Document Library/PDs','Document Library/Position Descriptions','Make the folder name clear to new staff.','Therapist.gdoc|Reception.gdoc'],
+['Move','Document Library/Checklists','Document Library/Forms/Checklists','A folder already exists at this destination. Merge the folders, edit the path or exclude this move.','Onboarding.docx|Screening.docx|Induction/First week.pdf',true],
+['Archive','HR Drive/Legacy Guides','HR Drive/Archive/Legacy Guides','Keep previous guides available for reference.','Induction 2020.pdf|Policy Guide 2021.pdf'],
+['Rename','HR Drive/Staff Handbook.pdf','HR Drive/Employee Handbook.pdf','Match the title printed on the cover.',''],
+['Move','HR Drive/Training Videos','HR Drive/Training/Training Videos','Group learning material together.','Welcome.mp4|Phone System.mp4'],
+['Archive','Document Library/Old Forms','Document Library/Archive/Old Forms','Retain withdrawn forms separately.','Form A.docx|Form B.docx'],
+['Move','Management/HR/Pay Guides','Management/HR/Remuneration/Pay Guides','Keep pay guides with remuneration tools.','Pay Scale.pdf'],
+['Rename','HR Drive/WHS','HR Drive/Health and Safety','Expand the abbreviation for readability.','Emergency Plan.pdf|Inspection.pdf']]
+const $=id=>document.getElementById(id),esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),base=s=>s.split('/').pop(),win=s=>'G:\\Shared Drives\\'+s.replaceAll('/','\\')
+let data=seed.map(([type,from,to,why,files,block],i)=>({type,from,to,why,files:files?files.split('|'):[],block,i,status:'Pending',note:''}))
+let page=0,idx=0,filter='All',q='',after=false,logs=[],done=false
+const menu=['Review','Folder tree','Activity'],btn=(label,fn,style='')=>'<button class="'+style+'" onclick="'+fn+'">'+label+'</button>',count=s=>data.filter(d=>d.status===s).length,visible=()=>data.filter(d=>(filter==='All'||filter===d.type||filter===d.status||filter==='Conflict'&&d.block&&d.status!=='Excluded')&&[d.from,d.to,...d.files].join(' ').toLowerCase().includes(q.toLowerCase()))
+// The demo snapshot includes an existing destination with a shared subfolder.
+const existing=['Onboarding.docx','Safety.docx','Induction/First day.pdf']
+const atTarget=d=>d.from===seed[5][1]&&d.to.toLowerCase()===seed[5][2].toLowerCase()
+function mergePlan(d){
+ const result=[...existing],left=[],pending=[],renamed=[]
+ const key=s=>s.toLowerCase()
+ const reserved=new Set([...existing,...d.files].map(key))
+ d.files.forEach((file,i)=>{
+   if(!existing.some(f=>key(f)===key(file))){result.push(file);return}
+   const split=file.lastIndexOf('.')>file.lastIndexOf('/')?file.lastIndexOf('.'):file.length
+   let n=2,name
+   do{name=file.slice(0,split)+' ('+(n++)+')'+file.slice(split)}while(reserved.has(key(name)))
+   reserved.add(key(name))
+   const choice=d.choices?.[i]
+   if(choice==='both'){result.push(name);renamed.push(name)}
+   else if(choice==='leave')left.push(file)
+   else pending.push(file)
+ })
+ return {result,left,pending,renamed}
+}
+function mergeEdit(mode,i,choice){
+ const d=data[idx]
+ if(done||!atTarget(d))return
+ if(mode==='choose')d.choices[i]=choice
+ else {d.choices={};d.type=mode}
+ d.status='Pending';d.note=''
+ d.block=d.type!=='Merge'||mergePlan(d).pending.length>0
+ logs.unshift('Checklists · '+(mode==='choose'?d.files[i]+' · '+(choice==='both'?'Keep both':'Leave in source'):mode==='Merge'?'Merge proposed':'Merge cancelled'))
+ if(!visible().includes(d)){filter='All';q=''}
+ const y=$('detail').getBoundingClientRect().top
+ draw()
+ window.scrollBy(0,$('detail').getBoundingClientRect().top-y)
+}
+function mergePanel(d){
+ const p=mergePlan(d),active=d.type==='Merge'
+ if(!active)return '<div class="combine"><b>Checklists already exists</b><p class="muted">Compare the contents to confirm these folders serve the same purpose. Matching subfolders will combine.</p><div class="compare"><div>Incoming · '+d.files.length+branch(d.files)+'</div><div>Existing · '+existing.length+branch(existing)+'</div></div>'+(done?'':btn('Merge folders',"mergeEdit('Merge')",'green'))+'</div>'
+ const choices=d.files.map((f,i)=>existing.some(e=>e.toLowerCase()===f.toLowerCase())?
+ '<div class="warn"><b>'+esc(f)+'</b> exists in both folders. Contents may differ.'+(done?'':'<div class="flex wrap">'+['both','leave'].map((v,j)=>btn((d.choices[i]===v?'✓ ':'')+['Keep both','Leave incoming in source'][j],"mergeEdit('choose',"+i+",'"+v+"')",d.choices[i]===v?'green':'')).join('')+'</div>')+'</div>':'').join('')
+ return '<div class="combine"><h3>Merge preview</h3><small>'+existing.length+' existing files · '+d.files.length+' incoming files · No overwrites</small>'+choices+
+ '<p class="muted">'+(p.pending.length?'Choose how to handle each matching file before approval.':p.left.length?'Source folder retained with '+p.left.join(', '):'The empty source folder disappears after the merge.')+'</p>'+
+ (p.renamed.length?'<p class="good">Incoming copy saved as '+p.renamed.join(', ')+'</p>':'')+
+ '<div class="tree"><div class="row root">'+icon('folder')+'Checklists · '+p.result.length+' files'+(p.pending.length?' so far':'')+'</div>'+branch(p.result)+'</div>'+(done?'':btn('Cancel merge',"mergeEdit('Move')",'plain'))+'</div>'
+}
+
+function conflicts(){let n=data.filter(x=>x.block&&x.status!=='Excluded').length;return n+' conflict'+(n===1?'':'s')}
+function editor(d){
+ return '<div class="path new"><b>+  Proposed path · Click to edit</b><textarea rows="2" spellcheck="false" aria-label="Proposed path" id="dest" onkeydown="keyPath(event)" oninput="validate(this)" onblur="savePath(this)">'+esc(win(d.to))+'</textarea><div id="hint" role="status">Enter to save · Esc to cancel</div></div>'
+}
+function check(d,value){
+ const parts=value.trim().replaceAll('\\','/').split('/')
+ if(parts.shift()?.toLowerCase()!=='g:'||parts.shift()?.toLowerCase()!=='shared drives'||parts.length<2)return 'Use a full path under G:\\Shared Drives.'
+ const drive=seed.map(x=>x[1].split('/')[0]).find(x=>x.toLowerCase()===parts[0].toLowerCase())
+ if(!drive)return 'Choose Management, HR Drive or Document Library.'
+ parts[0]=drive
+ if(parts.some(p=>!p||p.trim()!==p||/[. ]$|[<>:"|?*\x00-\x1f]/.test(p)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(p)))return 'Check the names and separators in this path.'
+ const to=parts.join('/'),lower=to.toLowerCase(),src=d.from.toLowerCase()
+ if(lower===src)return 'Choose a different name or location.'
+ if(lower.startsWith(src+'/'))return 'A folder cannot move inside itself.'
+ const overlap=x=>{x=x.toLowerCase();return x===lower||x.startsWith(lower+'/')||lower.startsWith(x+'/')}
+ if(imported&&nodes.some(n=>(n.path.toLowerCase()===lower||n.kind==='file'&&lower.startsWith(n.path.toLowerCase()+'/')))&&!(d.from===seed[5][1]&&lower===seed[5][2].toLowerCase()))return 'Destination already exists.'
+ if((overlap(seed[5][2])&&!(d.from===seed[5][1]&&lower===seed[5][2].toLowerCase()))||data.some(x=>x!==d&&(overlap(x.to)||overlap(x.from))))return 'This location conflicts with an existing folder or another change.'
+ return {to}
+}
+function validate(el){
+ const d=data[idx],result=check(d,el.value),dirty=el.value!==win(d.to)
+ const error=dirty&&typeof result==='string'
+ el.setAttribute('aria-invalid',String(error))
+ $('hint').textContent=error?result:dirty?'Enter or click away to save · Esc to cancel · Resets to pending':'Enter to save · Esc to cancel'
+ return result
+}
+function keyPath(e){
+ if(e.isComposing)return
+ if(e.key==='Escape'){e.preventDefault();e.target.value=win(data[idx].to);validate(e.target);e.target.blur()}
+ if(e.key==='Enter'){e.preventDefault();if(typeof validate(e.target)!=='string')e.target.blur()}
+}
+function savePath(el){
+ const d=data[idx];if(!d||done||el.value===win(d.to))return
+ const result=validate(el)
+ if(typeof result==='string'){el.focus();return}
+ if(result.to===d.to){el.value=win(d.to);return}
+ logs.unshift('Edited · '+esc(win(d.to))+' → '+esc(win(result.to)))
+ d.choices={};d.to=result.to;d.status='Pending';d.note=''
+ d.block=d.from===seed[5][1]&&d.to.toLowerCase()===seed[5][2].toLowerCase()
+ d.type=(d.original||seed[d.i]?.[0])==='Archive'?'Archive':d.from.slice(0,d.from.lastIndexOf('/'))===d.to.slice(0,d.to.lastIndexOf('/'))?'Rename':'Move'
+ if(!visible().includes(d)){filter='All';q=''}
+ if(page===0&&idx===d.i)draw()
+}
+document.addEventListener('pointerdown',e=>{
+ const el=$('dest')
+ if(!el||document.activeElement!==el||e.target===el||el.value===win(data[idx].to))return
+ if(typeof validate(el)==='string'){e.preventDefault();return}
+ const button=e.target.closest('button')
+ if(button){
+   e.preventDefault()
+   const action=button.getAttribute('onclick')
+   el.blur()
+   const next=Array.from(document.querySelectorAll('button')).find(b=>b.getAttribute('onclick')===action)
+   if(next)next.click()
+ }
+},true)
+document.addEventListener('click',e=>{
+ const el=$('dest')
+ if(el&&document.activeElement===el&&e.target!==el&&el.value!==win(data[idx].to)&&typeof validate(el)==='string'){e.preventDefault();e.stopPropagation()}
+},true)
+
+function draw(){
+$('nav').innerHTML='<b class="brand">'+logo+'DirectoryDoctor</b>'+menu.map((x,i)=>btn(icon(['list','tree','history'][i])+x,'page='+i+';draw()',page===i?'active':'')).join('')+'<small class="push">Demo workspace</small>'+btn(icon('reset')+' Reset','resetDemo()')
+$('nav').innerHTML+=btn('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8"/><path stroke-width="4" d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg> Settings','page=3;draw()',page===3?'active':'')
+if(page===3){settings();return}
+let n=data.length-count('Pending')
+$('app').innerHTML='<div class="flex top"><div><h1>'+[imported?'Imported plan':'Shared drives clean-up','Folder tree','Activity'][page]+'</h1><small>'+ (page===0?'3 shared drives &nbsp; / &nbsp; ' +data.length+' changes &nbsp; / &nbsp; <span class="bad">'+conflicts()+'</span>':page===1?'Affected paths only · Pending changes are included in the preview.':'Decisions in this demo session')+'</small></div><div class="push"><small>'+n+' of '+data.length+' reviewed</small><div class="progress"><div style="width:'+n/data.length*100+'%"></div></div></div>'+btn(done?'Simulation complete':'Review plan','summaryPlan()','green')+'</div>'+(page===0?'<div class="grid"><section class="panel"><div class="filters line"><input type="search" aria-label="Search changes" placeholder="Search folders and files…" oninput="search(this.value)" id="search"><div class="tabs" id="tabs"></div></div><div class="list" id="list"></div></section><section class="panel right" id="detail"></section></div>':page===1?treeView():'<section class="panel wide pad">'+(logs.map(x=>'<div class="row line">'+x+'</div>').join('')||'Review a change to see your decisions here.')+'</section>')+'<p class="muted">Simulation only · No files will be changed. Refreshing clears decisions.</p>'
+if(!page){$('search').value=q;paint()}
+}
+function search(v){q=v;idx=visible()[0]?.i;paint()}
+function paint(){
+$('tabs').innerHTML=['All','Move','Rename','Archive',...(data.some(d=>d.type==='Merge')?['Merge']:[]),'Conflict','Pending'].map(x=>btn(x,'filter=\''+x+'\';search(q)',filter===x?'on':'')).join('')
+$('list').innerHTML=visible().map(d=>btn('<span class="ico '+d.type+'">'+icon(d.type)+'</span><span><b>'+base(d.from)+'</b><small>'+actionText(d)+' · '+d.from.split('/')[0]+'</small></span><span class="push '+(d.block?'bad':'good')+'">'+(d.status==='Pending'?d.block?icon('alert'):'':d.status==='Approved'?icon('ok'):d.status)+'</span>','idx='+d.i+';paint()','item '+(idx===d.i?'sel':''))).join('')||'<p class="pad">No matching changes</p>'
+let d=data[idx];if(!d){$('detail').innerHTML='<div class="pad">'+btn('Show all changes','filter=\'All\';q=\'\';idx=0;draw()')+'</div>';return}
+document.querySelector('.sel')?.scrollIntoView({block:'nearest'})
+let a=d.from.split('/'),b=d.to.split('/'),j=0;while(a[j]===b[j])j++
+let path=(s,l,c)=>'<div class="path '+c+'"><b>'+l+'</b>'+win(s.slice(0,j).join('/'))+'\\<mark>'+s.slice(j).join('\\')+'</mark></div>'
+$('detail').innerHTML='<div class="pad line"><div class="flex"><span class="tag '+d.type+'">'+icon(d.type)+' '+actionText(d)+'</span><h2>'+base(d.from)+'</h2><small class="push">'+d.status+'</small></div><p class="'+(d.block?'warn':'muted')+'">'+(d.type==='Merge'?'Matching subfolders combine into one destination. Existing files stay intact.':d.from===seed[5][1]&&!d.block?'Destination updated. Review the revised path.':d.why)+'</p></div><div class="pad">'+path(a,'−  Current path','old')+(done?path(b,'+  Proposed path','new'):editor(d))+(atTarget(d)?mergePanel(d):d.files.length?'<div class="tree"><details open><summary class="row root">'+icon('caret')+icon('folder')+esc(base(d.to))+'<small class="push">'+d.files.length+' files inside</small></summary>'+branch(d.files)+'</details></div><p class="muted">One decision covers this folder and all contents. File names stay the same.</p>':'<p class="muted">Only this file changes.</p>')+(d.note?'<p>Requested change · '+esc(d.note)+'</p>':'')+'</div><div class="foot flex">'+(done?'Simulation complete':btn('Exclude','decide(\'Excluded\')','plain')+btn('Request changes','requestEdit()')+(d.block?'':btn(icon('ok')+'Approve & next','decide(\'Approved\')','green push')))+'</div>'
+}
+function branch(files){let groups=new Map;for(let f of files){let [k,...r]=f.split('/');if(!groups.has(k))groups.set(k,[]);if(r.length)groups.get(k).push(r.join('/'))}return '<div class="kids">'+Array.from(groups,([k,r])=>r.length?'<details><summary class="row root">'+icon('caret')+icon('folder')+esc(k)+'</summary>'+branch(r)+'</details>':'<div class="row">'+icon('file')+k+'</div>').join('')+'</div>'}
+function openBox(title,body){$('modal').innerHTML='<h2>'+title+'</h2>'+body+btn('Close','modal.close()','plain');$('modal').showModal()}
+function requestEdit(){openBox('Request changes','<p>'+base(data[idx].from)+'</p><textarea id="note" rows="4" placeholder="What should change?" aria-label="Requested changes">'+esc(data[idx].note)+'</textarea>'+btn('Save request & next','if($(\'note\').value.trim())decide(\'Revision\',$(\'note\').value.trim())','green'))}
+function decide(status,note=''){if(done)return;let d=data[idx];if(status==='Approved'&&d.block)return;d.status=status;d.note=note;logs.unshift(base(d.from)+' · '+status+' '+esc(note));$('modal').close();let pool=visible().filter(x=>x.status==='Pending');if(!pool.length){filter='All';q='';pool=data.filter(x=>x.status==='Pending')}idx=(pool.find(x=>x.i>idx)||pool[0]||d).i;draw();if(!pool.length)summaryPlan()}
+function jump(i){page=0;filter='All';q='';idx=i;$('modal').close();draw()}
+function treeView(){if(diffMode)return diffView();let root=Object.create(null);data.forEach(d=>{let use=after&&!d.block&&!['Excluded','Revision'].includes(d.status),parts=(use?d.to:d.from).split('/'),o=root;parts.slice(0,-1).forEach(k=>o=o[k]??=Object.create(null));o[parts.at(-1)]={d,use}
+ if(atTarget(d)){
+ const lib=root['Document Library']??=Object.create(null)
+ if(!use||d.type!=='Merge'){
+ const forms=lib.Forms??=Object.create(null)
+ forms.Checklists={d,use:false,info:'Existing folder · '+existing.length+' files'}
+ }else{
+ const p=mergePlan(d)
+ o.Checklists.info='Merged · '+p.result.length+' files'
+ if(p.left.length)lib.Checklists={d,use:false,info:'Retained · '+p.left.length+' file'}
+ }
+ }})
+function render(o){return Object.entries(o).map(([k,v])=>v.info?'<div class="row">'+btn(icon('folder')+esc(k),'jump('+v.d.i+')','plain')+'<small>'+v.info+'</small></div>':v.d?'<div class="row">'+btn(icon(v.d.files.length?'folder':'file')+esc(k),'jump('+v.d.i+')','plain')+'<span class="tag '+v.d.type+'">'+actionText(v.d)+'</span><small>'+(v.d.block?'Blocked · ':v.d.status+' · ')+(v.use?'From '+v.d.from:'Proposed '+esc(v.d.to))+'</small></div>':'<details open><summary class="row root">'+icon('caret')+icon('folder')+esc(k)+'</summary><div class="kids">'+render(v)+'</div></details>').join('')}
+return '<section class="panel wide pad">'+treeTabs()+'<p class="muted">Blocked, excluded and returned items stay in place. Select a name to review.</p>'+render(root)+'</section>'}
+function summaryPlan(){openBox(done?'Simulation complete':'Review plan','<p>'+count('Approved')+' approved · '+count('Excluded')+' excluded · '+count('Revision')+' for revision · '+count('Pending')+' pending</p>'+data.map(d=>btn(actionText(d)+' · '+base(d.from)+' · '+d.status,'jump('+d.i+')','plain')).join('')+(done?'<p>No files were changed.</p>':count('Pending')||count('Revision')?'<p class="warn">Review pending and returned items. Resolve or exclude any blocked moves.</p>':count('Approved')?btn('Simulate approved changes','done=true;logs.unshift(\'Simulation complete\');modal.close();draw();summaryPlan()','green'):'<p>All changes excluded.</p>'))}
+function resetDemo(){openBox('Reset demo?','<p>Clear decisions and notes for this session?</p>'+btn('Reset demo','location.reload()','green'))}

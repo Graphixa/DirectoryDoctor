@@ -1,0 +1,41 @@
+.tabs .diffTab{color:#9b4109;background:#fff0dd;box-shadow:inset 0 0 0 1px #ffc483}
+.tabs .diffTab.selected{background:#bc4908;color:#fff;box-shadow:none}
+.diffBox{max-height:62vh;overflow:auto;border:1px solid #d5dfe9;border-radius:9px;scrollbar-gutter:stable}
+.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+.pair>*+*{border-left:1px solid #d2dce7}
+.diffHead{position:sticky;top:0;background:#eaf0f6;z-index:1;font-size:15px;box-shadow:0 1px #d5dfe9}
+.diffHead b{padding:12px 15px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.diffHead span{font-size:13px;font-weight:500}
+.minus{color:#a32d28}.plus{color:#086444}
+.side{padding:6px 0;border-bottom:1px solid #d2dce7}
+.branches{margin-left:19px;border-left:1px solid #dce4ed}
+.treeLine,.nodeName{display:flex;align-items:center;gap:5px;font-size:14px}
+.treeLine{padding:2px 8px;min-height:34px}
+.treeLine strong{flex:none;width:12px;text-align:center}
+.treeLine .nodeName,.treeLine .fold{border:0;background:transparent;justify-content:flex-start;padding:4px 0;text-align:left;font-weight:400;min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}
+.nodeName{flex:1}
+.nodeName span:first-of-type{flex:0 1 auto;min-width:0}
+.treeLine svg{width:16px;height:16px}
+.fold,.spacer{width:16px;flex:none}
+.fold[aria-expanded=true] svg{transform:rotate(90deg)}
+.side>.twig>.treeLine{background:#f4f7fa}
+.side>.twig>.treeLine .nodeName{font-weight:600}
+.treeLine.removed{background:#ffeded;color:#962c30}
+.treeLine.added{background:#e4f8ec;color:#126341}
+.treeLine:hover{box-shadow:inset 0 0 0 1px #90a7be}
+.nodeName .badge{font-size:12px;line-height:1.5;border-radius:5px;padding:0 6px;font-weight:600}
+.hold{background:#e9edf2;color:#4d5a6a}
+@media(max-width:740px){.comparison.wide{padding:8px}.branches{margin-left:6px}.treeLine{padding:3px 1px;gap:1px}.treeLine .nodeName{font-size:13px;gap:3px}.treeLine .nodeName svg{display:none}.diffHead b{padding:8px;font-size:14px;gap:2px}.diffBox{scrollbar-gutter:auto}.spacer{width:5px}}
+.aligned{border-bottom:1px solid #edf0f4}
+.aligned:hover{outline:1px solid #89a4c5;outline-offset:-1px}
+.aligned .treeLine{align-items:flex-start;padding:6px 6px 6px calc(6px + var(--level)*17px);line-height:21px}
+.aligned .treeLine:hover{box-shadow:none}
+.aligned .treeLine .nodeName,.aligned .treeLine .fold{align-items:flex-start;padding:0;line-height:21px}
+.aligned svg{margin-top:2.5px}
+.aligned .nodeName span:first-of-type{max-width:100%;flex:1 1 0}
+.aligned .nodeName .badge{margin-top:1px}
+.driveRow{background:#f4f7fa}
+.driveRow .treeLine .nodeName{font-weight:600}
+.gapCell{background:repeating-linear-gradient(135deg,#f8fafc,#f8fafc 5px,#f1f4f8 5px,#f1f4f8 6px)}
+@media(max-width:740px){.aligned .treeLine{padding-inline:calc(1px + var(--level)*5px) 2px}.aligned .nodeName span:first-of-type{flex-basis:100%}.aligned .nodeName .badge{margin-top:0}}
+.nodeName .badge.New{color:white;background:#087052}.aligned .nodeName .badge{flex:none}@media(max-width:740px){.aligned .nodeName{gap:3px}}

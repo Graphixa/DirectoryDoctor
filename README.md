@@ -1,49 +1,32 @@
 # DirectoryDoctor
 
-**Plan a directory reorganisation like a Git pull request.** DirectoryDoctor is an emerging local-first desktop application that proposes, previews and reviews file/folder moves, renames and archives before any changes occur.
+Review proposed directory changes before touching a file. This branch contains the approved Sites v9 interface and an independent read-only Go planner. The browser uses fictional data. Refreshing clears the session. There is no scan, storage, AI connection or file execution.
 
-> **Current status: early review prototype, not a file-moving utility.** The first implementation includes an interactive React preview and a pure Go planning package. Neither executes filesystem or Google Drive mutations.
+## Run locally
 
-## What the UI demonstrates
-
-- Change explorer grouped by directory, with **Approve & Next**, **Request Changes & Next**, **Reject & Next** and keyboard shortcuts.
-- Visual before/after paths, folder subtrees, descendant totals, warnings and blocking conflicts.
-- Search/filter, review notes, eligible group approvals and illustrative JSON review export.
-- Explicit distinction between a single folder operation and all descendant path effects.
-
-The sample data is **fictitious**; none of the paths/counts represent an authoritative scan.
-
-## Run the prototype
-
-Prerequisites: Node.js and npm. From the repository root:
+Use Node 22 and npm. From the repository root run
 
 ```sh
 cd frontend
-npm install
+npm ci
 npm run dev
 ```
 
-Open the Vite URL in the terminal. The interface is read-only; the exported JSON is a demonstration and **not** an executable authorisation.
+Open the local URL printed by Vite. To inspect the static application without installing anything, open `frontend/ui/index.html` directly. The interface uses plain HTML, CSS and JavaScript. Vite is a development server.
 
-## Run the Go planner tests
+- Run `npm test` inside frontend for the DOM regression suite.
+- Run `npm run build` there to test and copy the six approved assets into `frontend/dist`. Use `npm run preview` to serve the build.
+- Run `go test ./...` from the repository root with Go 1.23 or later to test the independent planner.
 
-```sh
-go test ./...
-```
+## Start here
 
-The Go core currently uses only the standard library and targets Go 1.23 or newer for isolated testing. The intended desktop host is **Wails v3**; the host and service bindings will be added after the first UX review. Wails v3 has newer Go/toolchain requirements than this isolated Go package.
+1. [Approved UI and acceptance checks](docs/UX_REVIEW.md)
+2. [Backend handover and model differences](docs/BACKEND_HANDOFF.md)
+3. [Product requirements](docs/PRODUCT_SPEC.md) and [roadmap](docs/ROADMAP.md)
+4. [Plan exchange schema](docs/plan.schema.json)
 
-## Design documentation
+Use synthetic fixtures in this repository. Keep real directory exports and credentials private. Imported decisions cannot authorise execution.
 
-- [Product requirements and technical specification](docs/PRODUCT_SPEC.md)
-- [Visual review behaviour](docs/UX_REVIEW.md)
-- [Development roadmap](docs/ROADMAP.md)
-- [Proposed plan interchange JSON schema](docs/plan.schema.json)
+## Licence
 
-## Security model
-
-The desired application is approval-led: snapshots are immutable, operation changes revoke approval, preflight must detect stale source data, and execution will be a separate audited component. No source data or sensitive organisation-specific records should be committed to this public repository.
-
-## License
-
-GPL-3.0 as defined by the repository's existing `LICENSE` file.
+GPL-3.0. See [LICENSE](LICENSE).
