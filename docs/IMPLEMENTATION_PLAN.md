@@ -1,22 +1,24 @@
 # Implementation plan
 
-Status: **Phase 10 recovery and audit done** · 23 December 2026  
+Status: **brief coverage complete except the intentional live-execute lock** · 23 December 2026  
 Branch: `feat/desktop-scan`  
 Approved UI: merged to `main` via [PR #2](https://github.com/Graphixa/DirectoryDoctor/pull/2) (`feat/approved-review-ui`).
+
+Phases 1–10 of [plans/DEVELOPMENT_BRIEF.md](../plans/DEVELOPMENT_BRIEF.md) are implemented for planning, review, JSON exchange, dry-run and Activity. Live filesystem writes stay locked (`executor.Enabled = false`, AGENTS.md). Do not treat that lock as unfinished feature work.
 
 ## Assessment
 
 | Area | Current state | Gap |
 |---|---|---|
-| Frontend | Approved Sites v9 in `frontend/ui`, DOM tests, Vite demo | Browser demo still seeds; native review is empty until import or a persisted plan; Diff uses snapshot + ProposedTree |
-| Planner | `internal/planner` `PreviewPlan` / `ProposedTree` / `ReviseOperation` | Live execute stays locked |
-| Desktop | None | Wails v3 app, native folder picker, logging, config |
-| Scanner | None | Read-only walk, stable IDs, progress, cancel, reparse/symlink policy |
-| Persistence | SQLite under `%AppData%/DirectoryDoctor/directorydoctor.db` (modernc, no CGO) | Dry-run journal in `execution_history`; live execute still off |
-| Exchange | Browser `parsePlan` + native Go `planner.Import` | `.ddplan` file association later |
-| CI | `go test ./...` + frontend build on Ubuntu | Keep both; add scanner tests; do not require a GUI build on Linux |
+| Frontend | Approved Sites v9 in `frontend/ui`, DOM tests, Vite demo (`cd frontend && npm run dev`) | Native review empty until import or a persisted plan; Diff renders the full aligned tree |
+| Planner | `internal/planner` PreviewPlan / ProposedTree / Import / merge choices | — |
+| Desktop | Wails v3, `/api` bridge, native folder picker, JSON logs, config | Live execute locked |
+| Scanner | Read-only walk, stable IDs, progress, cancel, reparse/symlink policy | — |
+| Persistence | SQLite under `%AppData%/DirectoryDoctor/directorydoctor.db` (modernc, no CGO) | Dry-run journal in `execution_history`; live-write journal unused |
+| Exchange | Browser `parsePlan` + native Go `planner.Import`; export preview + `.ddplan` accept | Windows `.ddplan` file association later |
+| CI | `go test ./...` + frontend build on Ubuntu | No GUI build on Linux (`main.go` is `//go:build windows`) |
 
-Wails v3 requires **Go 1.26+**. The repo was on Go 1.23; the local launcher is Go 1.24.4. `go.mod` is bumped and `GOTOOLCHAIN=auto` downloads a compatible toolchain.
+Wails v3 requires **Go 1.26+**. `go.mod` is bumped and `GOTOOLCHAIN=auto` downloads a compatible toolchain.
 
 ## Decisions
 
@@ -26,6 +28,7 @@ Wails v3 requires **Go 1.26+**. The repo was on Go 1.23; the local launcher is G
 4. **No writes.** Scan uses `Lstat` / directory listing only. Execution flag is hard-coded off.
 5. **Snapshot immutability.** A finished scan is replaced as a whole; nothing mutates nodes in place.
 6. **Plan schema stays v0.1.** `create`, `merge`, and `choices` are additive. Old plans still validate.
+7. **In-app LLM is extra.** The brief’s AI path is export → any LLM → untrusted import. `POST /api/plan/generate` is the same import pipeline and stays pending.
 
 ## Phase checklist
 
@@ -85,12 +88,31 @@ Wails v3 requires **Go 1.26+**. The repo was on Go 1.23; the local launcher is G
 
 ### Phase 9 — Execution
 
-- [x] Preflight + dry-run
-- [ ] Journalled execution, still disabled by default in development
+- [x] Preflight + dry-run (Lstat / dest open only; no live writes)
+- [ ] Live journalled execution — **BLOCKED**. `executor.Enabled` is `false` in `internal/executor/run.go`. AGENTS.md: dry-run is the only run mode. Do not add a write path, Settings switch, or `/api` that turns execution on.
 
 ### Phase 10 — Recovery and audit
 
-- [x] Durable Activity, exportable report, honest undo limits
+- [x] Durable Activity, exportable report, honest undo limits (dry-run is not recoverable; live recovery waits on the execute lock)
+
+## Remaining (next for subagents)
+
+Only brief items. Do not redesign `frontend/ui`. Do not enable live execute. Treat imported and generated decisions as untrusted.
+
+### Implementable now
+
+- [x] **Case-only rename test** (brief §9). `TestCaseOnlyRename` in `internal/planner/model_test.go`. Self case-only rename keeps the same ID with the new name and does not emit `name_collision`; renaming onto a different sibling whose name differs only by case emits `name_collision`.
+
+### Blocked / intentional (not a “go build this” queue)
+
+- **Live execute** (brief Phase 9 Execution and success criterion 12). Locked until AGENTS.md / product owner lift `executionEnabled`. When lifted: dependency-ordered writes, durable journal, no silent overwrite, copy+verify+remove on cross-volume, halt unrelated ops on failure, keep dry-run available. Do not implement in this lock.
+- **Compensating undo for real moves** (brief Phase 10). Activity already states dry-run cannot be rolled back. Real recovery is only meaningful after live execute exists.
+- **Preflight free-space check** (brief Phase 9 “Check available storage where relevant”). Only relevant when writes exist. Dry-run does not consume space. `internal/executor/run.go` notes GetDiskFreeSpaceEx as the upgrade.
+- **Windows `.ddplan` file association** (brief Phase 8 “Design for a future”). Import already accepts `.json,.ddplan`. Association/installer wiring is future, not this release.
+
+### Not remaining (verified against the brief)
+
+Manual compose-without-import is not in the approved UI (native starts empty until JSON import or LLM generate, then path edit). Diff virtualisation is “where required”; current renderer is the approved implementation. Empty Settings categories (Appearance, etc.) wait on underlying features. In-app LLM generate is extra on top of export/import and is already done.
 
 ## Architecture (this milestone)
 

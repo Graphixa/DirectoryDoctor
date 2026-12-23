@@ -65,6 +65,25 @@ func TestRenamePreview(t *testing.T) {
 		t.Fatalf("rename tree: %+v", n["letters"])
 	}
 }
+func TestCaseOnlyRename(t *testing.T) {
+	s := sample()
+	p := Plan{SnapshotID: s.ID, Operations: []Operation{{ID: "r1", Action: Rename, TargetIDs: []string{"letters"}, NewName: "letters", Revision: 1}}}
+	_, findings := PreviewPlan(s, p)
+	if hasCode(findings, "name_collision") {
+		t.Fatalf("self case-only rename collided: %+v", findings)
+	}
+	n := lookup(ProposedTree(s, p))
+	if n["letters"].Name != "letters" || n["letters"].ID != "letters" {
+		t.Fatalf("self case-only rename tree: %+v", n["letters"])
+	}
+
+	s.Nodes = append(s.Nodes, Node{ID: "misc", ParentID: "hr", Name: "misc", Kind: Folder, Provider: "local"})
+	p = Plan{SnapshotID: s.ID, Operations: []Operation{{ID: "r2", Action: Rename, TargetIDs: []string{"letters"}, NewName: "Misc", Revision: 1}}}
+	_, findings = PreviewPlan(s, p)
+	if !hasCode(findings, "name_collision") {
+		t.Fatalf("expected name_collision onto case-different sibling: %+v", findings)
+	}
+}
 func TestMoveAndRenameOneOperation(t *testing.T) {
 	s := sample()
 	p := Plan{SnapshotID: s.ID, Operations: []Operation{{ID: "m1", Action: Move, TargetIDs: []string{"letters"}, DestinationParentID: "destination", NewName: "Correspondence", Revision: 1}}}
