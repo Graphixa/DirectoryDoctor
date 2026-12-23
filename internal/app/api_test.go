@@ -1051,7 +1051,7 @@ func TestPackageGenerationAndProviderBinding(t *testing.T) {
 	api := newAPI(t, nil)
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		for _, term := range []string{"schemaVersion", "dependsOn", "destinationParentId", "0.2", "File-f1"} {
+		for _, term := range []string{"schemaVersion", "dependsOn", "destinationParentId", "0.2", "File-f1", defaultPlanningBrief} {
 			if !strings.Contains(string(raw), term) {
 				t.Errorf("missing %s", term)
 			}
@@ -1085,7 +1085,7 @@ func TestPackageGenerationAndProviderBinding(t *testing.T) {
 	if w := post("/api/settings", `{"llmProvider":"openai"}`); w.Code != 400 {
 		t.Fatal(w.Code)
 	}
-	w := post("/api/plan/generate", `{"goal":"Group HR","snapshotId":"s1","scope":["root","f1"],"mask":true,"model":"demo","endpoint":"`+mock.URL+`"}`)
+	w := post("/api/plan/generate", `{"snapshotId":"s1","scope":["root","f1"],"mask":true,"model":"demo","endpoint":"`+mock.URL+`"}`)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "HR/People/employee.pdf") || !strings.Contains(w.Body.String(), "Group files") {
 		t.Fatal(w.Code, w.Body.String())
 	}

@@ -137,3 +137,7 @@ Provider interface is deferred until a second backend exists. Local disk is the 
 - The LLM API key is stored in the Windows user credential store, not plaintext `config.json`. Same-user malware can still steal it from the process. It is never logged or returned by `/api`.
 - Real names/notes go through `esc()` before HTML interpolation. Full DOM-node rendering stays a later pass.
 - Tests use synthetic temp directories only.
+
+### Direct planning
+- [x] Settings → AI planning shares the export brief, style, optional context and visibility filters. Generate plan sends one request to the displayed saved model with inline progress and errors. Export format, conversation mode, dates and sizes affect exports only.
+- [x] Open pending items automatically for an empty review. Preserve existing reviews until explicit replacement. Retain a proposal in memory across Settings redraws for the same snapshot.

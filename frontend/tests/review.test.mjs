@@ -339,9 +339,9 @@ test('native LLM generate stays pending and never shows a key', async ()=>{
   assert.equal(app.includes('sk-live'),false)
   assert.ok(document.querySelector('#llmKey'))
   await run('generatePlan()')
-  assert.equal(run('candidate[0].status'),'Pending')
-  assert.equal(run('candidate[0].decision'),'pending')
-  assert.ok(document.getElementById('result').textContent.includes('pending'))
+  assert.equal(run('proposal.items[0].status'),'Pending')
+  assert.equal(run('proposal.items[0].decision'),'pending')
+  assert.ok(document.getElementById('generationStatus').textContent.includes('pending'))
 })
 
 test('AI package formats share a filtered tree and versioned schema',()=>{
@@ -379,4 +379,48 @@ test('ZIP footer links to the package directory',async()=>{
  const bytes=Buffer.from(await run("zipPackage(buildPacket().parts).arrayBuffer()"))
  assert.equal(bytes.readUInt32LE(bytes.length-22),0x06054b50)
  assert.equal(bytes.readUInt32LE(bytes.readUInt32LE(bytes.length-6)),0x02014b50)
+})
+
+test('one click sends the shared brief and opens pending review after a settings redraw',async()=>{
+ const {run,document,click}=launch()
+ run(`
+  workspace.native=true;llm.hasKey=true;page=3;data=[]
+  window.calls=[]
+  window.fetch=async(url,opts)=>{
+   if(url==='/api/plan/generate'){
+    calls.push(JSON.parse(opts.body))
+    await new Promise(resolve=>window.finish=resolve)
+    return {ok:true,text:async()=>JSON.stringify({items:[{id:'a',from:'HR/a',to:'HR/b',type:'Rename',decision:'approved',status:'Approved'}]})}
+   }
+   return {ok:true,text:async()=>'{}'}
+  }
+  settings()
+ `)
+ click('Generate plan')
+ assert.equal(document.querySelector('#generate').disabled,true)
+ run('settings();generatePlan()')
+ assert.equal(run('calls.length'),1)
+ assert.equal(run('calls[0].goal'),run('buildPacket().goal'))
+ assert.match(run('calls[0].goal'),/Organise the scanned directory/)
+ assert.ok(readFileSync(new URL('../../internal/app/llm.go',import.meta.url),'utf8').includes(run('defaultBrief')))
+ run('finish()')
+ await new Promise(resolve=>setTimeout(resolve,0))
+ assert.equal(run('page'),0)
+ assert.equal(run('data[0].decision'),'pending')
+})
+
+test('extra context and provider failure stay beside the action',async()=>{
+ const {run,document}=launch()
+ run(`
+  workspace.native=true;llm.hasKey=true;page=3;settings()
+  planPrefs.goal='Organise Management'
+  window.fetch=async(url,opts)=>{
+   window.sent=JSON.parse(opts.body)
+   return {ok:false,text:async()=>'{"error":{"message":"Provider rate limited"}}'}
+  }
+ `)
+ await run('generatePlan()')
+ assert.match(run('sent.goal'),/Extra context: Organise Management/)
+ assert.match(document.querySelector('#generationStatus').textContent,/Provider rate limited/)
+ assert.equal(document.querySelector('#generate').disabled,false)
 })

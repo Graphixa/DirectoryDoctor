@@ -9,3 +9,7 @@ The snapshot remains v0.1. New plans use plan.v0.2.schema.json. The desktop app 
 Direct generation requires a compatible chat completions endpoint. Use HTTPS or loopback HTTP. Remove the stored key before switching endpoints. If the request exceeds the size limit, narrow the scan or exclude branches. The provider may have a smaller context window. Never paste credentials in the goal.
 
 For a smoke test use a disposable directory with two files. Ask for a new folder and a move into it. Check the fresh folder ID, dependency, pending decisions and resulting paths. Confirm an invalid dependency is rejected. Do not use real personnel or patient records for testing.
+
+### One-click smoke test
+
+Scan a disposable folder with inconsistently named files. Save a provider, key and model. Leave Extra context blank. Generate plan sends the built-in brief immediately and requests up to 20 changes. Check the inline status, then the pending review. Repeat with extra context and verify that the existing review stays intact until explicitly replaced. For large trees try Folders only. The direct metadata limit is 120 KiB.

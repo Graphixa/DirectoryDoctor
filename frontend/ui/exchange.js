@@ -47,37 +47,57 @@ function settings(){
  $('app').innerHTML=intro+
  '<div class="exchange"><div class="settingsStack">'+extra+
  (workspace.native?'':importPanel()+demoSettingsExtra())+'</div></div>'
- updatePreview();$('json').value=draft;candidate=null
+ updatePreview();renderGeneration();$('json').value=draft;candidate=null
  if(workspace.native&&typeof fillLLMModels==='function')fillLLMModels()
 }
-function importPanel(){return  '<section class="panel pad"><h2>Import change plan</h2><p class="muted">Choose a JSON file or paste a plan. '+(workspace.native?'The desktop app validates the plan against this snapshot.':'Validation runs in this browser.')+' No files are changed.</p>'+llmAsk()+
+function importPanel(){return  '<section class="panel pad"><h2>Import change plan</h2><p class="muted">Choose a JSON file or paste a plan. '+(workspace.native?'The desktop app validates the plan against this snapshot.':'Validation runs in this browser.')+' No files are changed.</p>'+
  '<input type="file" aria-label="Choose plan JSON" accept=".json,.ddplan,application/json" onchange="readPlan(this)"><textarea id="json" rows="9" placeholder="Paste your plan JSON here" aria-label="Plan JSON" spellcheck="false" oninput="setDraft(this.value)"></textarea><div class="flex wrap">'+btn('Validate plan','validatePlan()','green')+(workspace.native?'':btn('Try example','setDraft(pretty(example));validatePlan()','plain'))+'</div><div id="result" role="status"></div></section>'}
 function llmAsk(){
  if(!workspace.native)return ''
  if(!llm.hasKey)return '<h3>Ask a saved LLM</h3><p class="muted">Optional. Save an OpenAI or compatible API key in LLM settings. Scan, import and dry-run work without one.</p>'
- return '<h3>Generate a proposal</h3><p class="muted">Send the package goal, visible names, IDs and hierarchy to '+esc(llm.baseURL||llmDefaultBase(llm.provider))+' using '+esc(llm.model)+'. API charges may apply. Direct requests return JSON and stay pending.</p><div class="flex wrap">'+btn('Generate plan','confirmGeneration()','green')+'</div>'
+ return '<p class="muted">Generate plan sends the brief, context and visible names, IDs and hierarchy to '+esc(llm.baseURL||llmDefaultBase(llm.provider))+' using '+esc(llm.model)+'. API charges may apply. Changes stay pending.</p>'+
+ '<button id="generate" class="green" onclick="generatePlan()">Generate plan</button><div id="generationStatus" role="status" aria-live="polite"></div>'
 }
-function confirmGeneration(){
- try{
- const packet=buildPacket()
- if(!planPrefs.goal.trim())throw Error('Enter a planning goal in AI planning package first.')
- if($('llmProvider').value!==llm.provider||$('manualModel').value.trim()||$('llmModel').value!==llm.model||llm.changing||(llm.provider==='compatible'&&$('llmBaseURL').value.trim()!==llm.baseURL))throw Error('Save your provider and model settings before generating.')
- if(window.confirm('Send '+packet.rows.length+' entries and your goal to '+(llm.baseURL||llmDefaultBase(llm.provider))+' using '+llm.model+'?'))generatePlan()
- }catch(e){$('result').textContent=e.message}
+let generating=false, proposal=null, generationMessage=''
+function renderGeneration(){
+ const box=$('generationStatus')
+ if(!box)return
+ $('generate').disabled=generating
+ $('generate').textContent=generating?'Generating…':'Generate plan'
+ box.innerHTML=generationMessage
+ if(proposal&&proposal.snapshot===snapshotId){
+  const items=proposal.items
+  box.innerHTML+='<p><b>'+items.length+' pending changes</b> · '+items.filter(d=>d.block).length+' conflicts.</p>'+
+    (data.length?'<p>Opening replaces the current review and notes.</p>':'')+
+    btn(data.length?'Replace review with AI plan':'Review AI plan','reviewProposal()','green')
+ }
 }
-let generating=false
+function reviewProposal(){
+ if(!proposal||proposal.snapshot!==snapshotId)return
+ candidate=proposal.items
+ proposal=null;generationMessage=''
+ openPlan()
+}
 async function generatePlan(){
- if(generating||!workspace.native)return
- const box=$('result');if(!box)return
- generating=true;candidate=null;box.textContent='Asking the model…'
+ if(generating||!workspace.native||!llm.hasKey)return
+ const snapshot=snapshotId
+ generating=true
  try{
-  const packet=buildPacket(),request=++readId
+  if(workspace.scan?.running)throw Error('Wait for the scan to finish.')
+  if($('llmProvider').value!==llm.provider||$('manualModel').value.trim()||$('llmModel').value!==llm.model||llm.changing||(llm.provider==='compatible'&&$('llmBaseURL').value.trim()!==llm.baseURL))throw Error('Save your provider and model settings before generating.')
+  const packet=buildPacket()
+  proposal=null
+  generationMessage='<p>Asking '+esc(llm.model)+' to organise '+packet.rows.length+' entries. This can take up to 90 seconds.</p>'
+  renderGeneration()
   const j=await api('POST','/api/plan/generate',{goal:packet.goal,snapshotId,scope:packet.rows.map(n=>n.id),mask:planPrefs.files==='Masked names',endpoint:llm.baseURL||llmDefaultBase(llm.provider),model:llm.model})
-  if(request!==readId||box!==$('result'))return
-  if(j.plan){draft=pretty(j.plan);if($('json'))$('json').value=draft}
-  candidate=(j.items||[]).map((d,i)=>({...d,i,files:d.files||[],choices:d.choices||{},status:'Pending',decision:'pending'}));showValid(candidate)
- }catch(e){if(e.findings)box.innerHTML=formatFindings(e);else box.textContent=e.message}
- finally{generating=false}
+  if(snapshot!==snapshotId)throw Error('Scan changed. Generate a new plan.')
+  if(!j?.items?.length)throw Error('No changes proposed. Try adding context or changing the planning style.')
+  proposal={snapshot,items:j.items.map((d,i)=>({...d,i,files:d.files||[],choices:d.choices||{},status:'Pending',decision:'pending'}))}
+  generationMessage=''
+  if(page===3&&!data.length&&$('generationStatus'))reviewProposal()
+ }catch(e){
+  generationMessage=e.findings?.length?formatFindings(e):'<p class="warn">'+esc(e.message||'Generation failed. Check the provider settings.')+'</p>'
+ }finally{generating=false;renderGeneration()}
 }
 let readId=0
 function setDraft(s){readId++;draft=s;candidate=null;$('json').value=s;$('result').textContent=''}
