@@ -116,6 +116,12 @@ func TestInterruptedDryRun(t *testing.T) {
 }
 
 func TestCrossVolumeWarning(t *testing.T) {
+	if filepath.VolumeName(`C:\`) == "" {
+		if crossVolume("/src/a.txt", "/dest") {
+			t.Fatal("unix paths have no volume names")
+		}
+		return
+	}
 	if !crossVolume(`C:\src\a.txt`, `D:\dest`) {
 		t.Fatal("expected cross-volume")
 	}
