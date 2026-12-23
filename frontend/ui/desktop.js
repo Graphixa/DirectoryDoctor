@@ -40,7 +40,7 @@ async function api(method,path,body){
   const text=await r.text()
   let j=null
   try{j=text?JSON.parse(text):null}catch{throw Error(text||r.statusText)}
-  if(!r.ok)throw Object.assign(Error(j&&j.error&&j.error.message||text||r.statusText),{findings:j?.findings})
+  if(!r.ok)throw Object.assign(Error(j&&j.error&&j.error.message||text||r.statusText),{findings:j?.findings,repairPlan:j?.repairPlan})
   return j
 }
 async function pickDirectory(){

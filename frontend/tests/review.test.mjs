@@ -424,3 +424,34 @@ test('extra context and provider failure stay beside the action',async()=>{
  assert.match(document.querySelector('#generationStatus').textContent,/Provider rate limited/)
  assert.equal(document.querySelector('#generate').disabled,false)
 })
+
+test('resolve duplicate AI targets locally without losing other selected files',async()=>{
+ const {run,document}=launch()
+ run(`
+  workspace.native=true;llm.hasKey=true;page=3;settings()
+  window.requests=[]
+  window.fetch=async(url,opts)=>{
+   requests.push(url)
+   if(url==='/api/plan/generate')return {ok:false,text:async()=>JSON.stringify({
+    findings:[{code:'conflicting_operation',message:'duplicate'}],
+    repairPlan:{snapshotId,operations:[
+     {id:'op-05',action:'move_selection',targetIds:['x','y'],destinationParentId:'dest'},
+     {id:'op-09',action:'rename',targetIds:['x'],newName:'New name'}
+    ]}
+   })}
+   window.check=JSON.parse(opts.body)
+   return {ok:true,text:async()=>JSON.stringify({items:[{id:'op-05'},{id:'op-09'}]})}
+  }
+ `)
+ await run('generatePlan()')
+ assert.match(document.querySelector('#resolve0').textContent,/op-09/)
+ await run('resolveTargets()')
+ assert.equal(run('requests.length'),1)
+ document.querySelector('#resolve0').value='1'
+ await run('resolveTargets()')
+ assert.equal(run('requests.join(",")'),'/api/plan/generate,/api/plan')
+ assert.equal(run('check.preview'),true)
+ assert.equal(run('check.plan.operations[0].targetIds.join()'),'y')
+ assert.equal(run('check.plan.operations[1].targetIds.join()'),'x')
+ assert.equal(run('proposal.items[0].decision'),'pending')
+})

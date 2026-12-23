@@ -1090,3 +1090,25 @@ func TestPackageGenerationAndProviderBinding(t *testing.T) {
 		t.Fatal(w.Code, w.Body.String())
 	}
 }
+
+func TestGeneratedConflictReturnsPendingRepair(t *testing.T) {
+	isolateConfig(t)
+	api := newAPI(t, nil)
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		plan := `{"schemaVersion":"0.2","id":"draft","snapshotId":"s1","operations":[{"id":"op-05","action":"rename","targetIds":["f"],"newName":"One","revision":1,"decision":"approved"},{"id":"op-09","action":"rename","targetIds":["f"],"newName":"Two","revision":1,"decision":"approved"}]}`
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]string{"content": plan}}}})
+	}))
+	defer mock.Close()
+	api.snap = &scanner.Snapshot{ID: "s1", Nodes: []scanner.Node{{ID: "root", Name: "HR", Kind: "folder", Path: "HR"}, {ID: "f", Name: "Old", ParentID: "root", Kind: "file", Path: "HR/Old"}}}
+	api.cfg.LLMProvider = "compatible"
+	api.cfg.LLMBaseURL = mock.URL
+	if err := config.SetLLMKey("synthetic"); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	api.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/api/plan/generate", strings.NewReader(`{"scope":["root","f"]}`)))
+	body := w.Body.String()
+	if w.Code != 400 || !strings.Contains(body, "repairPlan") || !strings.Contains(body, "conflicting_operation") || strings.Count(body, `"decision":"pending"`) != 2 {
+		t.Fatal(w.Code, body)
+	}
+}

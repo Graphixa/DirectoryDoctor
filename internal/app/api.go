@@ -392,6 +392,16 @@ func (a *API) postGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if fatal := planner.ImportErrors(findings); len(fatal) > 0 {
+		// Keep rejected AI proposals editable locally. Never persist a failed preview.
+		for _, f := range fatal {
+			if f.Code == "conflicting_operation" {
+				writeJSON(w, http.StatusBadRequest, map[string]any{
+					"error":    map[string]string{"code": "invalid_plan", "message": "Multiple changes target the same item."},
+					"findings": fatal, "repairPlan": planner.ResetDecisions(plan),
+				})
+				return
+			}
+		}
 		writePlanErr(w, fatal)
 		return
 	}
