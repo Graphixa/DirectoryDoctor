@@ -80,7 +80,7 @@ function updatePreview(){
  try{
  const {rows,files,text}=buildPacket()
  $('treeJson').textContent=text
- $('summary').textContent=(rows.length-files)+' folders · '+files+' files · ~'+Math.ceil(text.length/4).toLocaleString()+' tokens · '+Math.ceil(new Blob([text]).size/1024)+' KB of text'
+ $('summary').textContent=(rows.length-files)+' folders · '+files+' files · Export estimate ~'+Math.ceil(text.length/4).toLocaleString()+' tokens · '+Math.ceil(new Blob([text]).size/1024)+' KiB of text'
  }catch(e){$('treeJson').textContent='';$('summary').textContent=e.message}
 }
 async function copyPackage(){

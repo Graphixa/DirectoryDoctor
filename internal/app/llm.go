@@ -25,7 +25,8 @@ const (
 	llmTimeout        = 90 * time.Second
 	modelsTimeout     = 20 * time.Second
 	llmResponseLimit  = 1 << 20
-	defaultSummaryCap = 120 << 10
+	defaultSummaryCap = 1 << 20
+	compactThreshold  = 120 << 10
 )
 
 var (
@@ -141,7 +142,10 @@ func summarizeSnapshot(snap *scanner.Snapshot) snapshotSummary {
 	size := 2
 	for _, n := range candidates {
 		raw, _ := json.Marshal(n)
-		size += len(raw) + 1
+		size += len(raw)
+		if len(out.Nodes) > 0 {
+			size++
+		}
 		if size > summaryLimit {
 			break
 		}
@@ -248,9 +252,23 @@ func askLLM(ctx context.Context, cfg config.File, key, goal string, snap *scanne
 	}
 	summary := summarizeSnapshot(snap)
 	if summary.Truncated {
-		return nil, errors.New("Visible entries exceed the 120 KiB direct planning limit. Select Folders only, exclude branches or export a package. No request sent.")
+		return nil, errors.New("Visible entries exceed the 1 MiB direct metadata limit before compaction. Select Folders only, exclude branches or export a package. No request sent.")
 	}
-	summaryJSON, err := json.Marshal(map[string]any{"snapshotId": snap.ID, "nodes": summary.Nodes, "goal": goal})
+	input := map[string]any{"snapshotId": snap.ID, "nodes": summary.Nodes, "goal": goal}
+	// Keep the same opaque IDs and hierarchy. Avoid repeating field names on large scans.
+	metadata, err := json.Marshal(summary.Nodes)
+	if err != nil {
+		return nil, err
+	}
+	if len(metadata) > compactThreshold {
+		rows := make([][4]string, len(summary.Nodes))
+		for i, n := range summary.Nodes {
+			rows[i] = [4]string{n.ID, n.ParentID, n.Kind, n.Name}
+		}
+		input["nodeColumns"] = []string{"id", "parentId", "kind", "name"}
+		input["nodes"] = rows
+	}
+	summaryJSON, err := json.Marshal(input)
 	if err != nil {
 		return nil, err
 	}
@@ -258,7 +276,7 @@ func askLLM(ctx context.Context, cfg config.File, key, goal string, snap *scanne
 	payload := map[string]any{
 		"model": model,
 		"messages": []map[string]string{
-			{"role": "system", "content": llmInstructions + "\nGenerate the final JSON immediately. Some entries may be withheld. Never infer missing names. Use only IDs from the user snapshot or fresh folder IDs.\nPlan schema:\n" + contract.Schema + "\nExample structure only: " + exampleJSON},
+			{"role": "system", "content": llmInstructions + "\nGenerate the final JSON immediately. When nodeColumns is present, each nodes row follows that column order and an empty parentId denotes a root. Some entries may be withheld. Never infer missing names. Use only IDs from the user snapshot or fresh folder IDs.\nPlan schema:\n" + contract.Schema + "\nExample structure only: " + exampleJSON},
 			{"role": "user", "content": user},
 		},
 	}
@@ -296,6 +314,9 @@ func askLLM(ctx context.Context, cfg config.File, key, goal string, snap *scanne
 		msg := string(body)
 		if json.Unmarshal(body, &wrapped) == nil && wrapped.Error.Message != "" {
 			msg = wrapped.Error.Message
+		}
+		if res.StatusCode == http.StatusRequestEntityTooLarge || strings.Contains(strings.ToLower(msg), "context_length_exceeded") || strings.Contains(strings.ToLower(msg), "maximum context length") {
+			return nil, errors.New("The provider rejected the request size. Choose a model with a larger context window, select Folders only or narrow the scan. No retry was sent.")
 		}
 		return nil, llmError(res.StatusCode, msg, key)
 	}
@@ -355,6 +376,9 @@ func listLLMModels(ctx context.Context, cfg config.File, key string) ([]string, 
 		msg := string(body)
 		if json.Unmarshal(body, &wrapped) == nil && wrapped.Error.Message != "" {
 			msg = wrapped.Error.Message
+		}
+		if res.StatusCode == http.StatusRequestEntityTooLarge || strings.Contains(strings.ToLower(msg), "context_length_exceeded") || strings.Contains(strings.ToLower(msg), "maximum context length") {
+			return nil, errors.New("The provider rejected the request size. Choose a model with a larger context window, select Folders only or narrow the scan. No retry was sent.")
 		}
 		return nil, llmError(res.StatusCode, msg, key)
 	}

@@ -1,9 +1,15 @@
 package app
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/Graphixa/DirectoryDoctor/internal/config"
@@ -100,5 +106,52 @@ func TestLLMInstructionsMatchDocs(t *testing.T) {
 	}
 	if !strings.Contains(string(b), llmInstructions) {
 		t.Fatal("llm instructions drifted from docs/LLM_INSTRUCTIONS.md")
+	}
+}
+
+func TestLargePlanningRequestPreservesEveryNode(t *testing.T) {
+	snap := &scanner.Snapshot{ID: "scan", Nodes: []scanner.Node{{ID: "root", Kind: "folder", Name: "Management"}}}
+	for i := 0; i < 3200; i++ {
+		snap.Nodes = append(snap.Nodes, scanner.Node{ID: fmt.Sprintf("file-%06d", i), ParentID: "root", Kind: "file", Name: fmt.Sprintf("Example document number %06d.docx", i)})
+	}
+	original, _ := json.Marshal(summarizeSnapshot(snap).Nodes)
+	if len(original) < 300*1024 {
+		t.Fatal(len(original))
+	}
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		var req struct{ Messages []struct{ Content string } }
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Messages) != 2 {
+			t.Error("invalid request")
+			return
+		}
+		var input struct {
+			NodeColumns []string
+			Nodes       [][4]string
+		}
+		if err := json.Unmarshal([]byte(req.Messages[1].Content), &input); err != nil || len(input.Nodes) != len(snap.Nodes) || strings.Join(input.NodeColumns, ",") != "id,parentId,kind,name" {
+			t.Error("missing rows or columns")
+			return
+		}
+		for i, n := range snap.Nodes {
+			if input.Nodes[i] != [4]string{n.ID, n.ParentID, n.Kind, n.Name} {
+				t.Errorf("changed node %d", i)
+				return
+			}
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"operations\":[]}"}}]}`)
+	}))
+	defer srv.Close()
+	cfg := config.File{LLMProvider: "compatible", LLMBaseURL: srv.URL}
+	if _, err := askLLM(context.Background(), cfg, "synthetic", "", snap); err != nil {
+		t.Fatal(err)
+	}
+	snap.Nodes[1].Name = strings.Repeat("x", 1<<20)
+	if _, err := askLLM(context.Background(), cfg, "synthetic", "", snap); err == nil || !strings.Contains(err.Error(), "1 MiB") {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatal(calls.Load())
 	}
 }
