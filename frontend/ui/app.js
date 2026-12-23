@@ -25,7 +25,7 @@ function winNative(s){
  return workspace.root.replace(/[\\/]+$/,'')+(rest?'\\'+rest:'')
 }
 let data=seed.map(([type,from,to,why,files,block],i)=>({type,from,to,why,files:files?files.split('|'):[],block,i,status:'Pending',note:''}))
-let page=0,idx=0,filter='All',q='',after=false,logs=[],activity=null,done=false
+let page=4,idx=0,filter='All',q='',after=false,logs=[],activity=null,done=false
 const menu=['Review','Folder tree','Activity'],btn=(label,fn,style='')=>'<button class="'+style+'" onclick="'+fn+'">'+label+'</button>',count=s=>data.filter(d=>d.status===s).length,visible=()=>data.filter(d=>(filter==='All'||filter===d.type||filter===d.status||filter==='Conflict'&&d.block&&d.status!=='Excluded')&&[d.from,d.to,...d.files].join(' ').toLowerCase().includes(q.toLowerCase()))
 // The demo snapshot includes an existing destination with a shared subfolder.
 const existing=['Onboarding.docx','Safety.docx','Induction/First day.pdf']
@@ -178,8 +178,13 @@ document.addEventListener('click',e=>{
 },true)
 
 function draw(){
-$('nav').innerHTML='<b class="brand">'+logo+'DirectoryDoctor</b>'+menu.map((x,i)=>btn(icon(['list','tree','history'][i])+x,i===2?'openActivity()':'page='+i+';draw()',page===i?'active':'')).join('')+'<small class="push">'+(workspace.native?(workspace.scan&&workspace.scan.running?'Scanning… '+workspace.scan.visited:esc(workspace.name||'No folder selected')):'Demo workspace')+'</small>'+btn(icon('reset')+' Reset','resetDemo()')
+$('nav').innerHTML='<b class="brand">'+logo+'DirectoryDoctor</b>'+btn(icon('folder')+'Plan','page=4;draw()',page===4?'active':'')+menu.map((x,i)=>btn(icon(['list','tree','history'][i])+x,i===2?'openActivity()':'page='+i+';draw()',page===i?'active':'')).join('')+'<small class="push">'+(workspace.native?(workspace.scan&&workspace.scan.running?'Scanning… '+workspace.scan.visited:esc(workspace.name||'No folder selected')):'Demo workspace')+'</small>'+btn(icon('reset')+' Reset','resetDemo()')
 $('nav').innerHTML+=btn('<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8"/><path stroke-width="4" d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2"/></svg> Settings','page=3;draw()',page===3?'active':'')
+if(page===4){wizard();return}
+if(page===0&&workspace.native&&!data.length){
+ $('app').innerHTML='<div class="flow"><h1>Review</h1><section class="panel pad"><h2>No changes to review yet</h2><p>Open a validated proposal from Plan to start reviewing changes.</p>'+btn('Go to Plan','page=4;draw()','green')+'</section></div>'
+ return
+}
 if(page===3){settings();return}
 let n=data.length-count('Pending'),pct=data.length?n/data.length*100:0
 const heading=imported?'Imported plan':workspace.native?(esc(workspace.name)||'Select a folder'):'Shared drives clean-up'

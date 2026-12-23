@@ -1,30 +1,9 @@
 const defaultBrief='Organise the scanned directory by purpose. Reuse suitable folders, group related loose files and simplify inconsistent names. Prefer clear names and at most three folder levels where practical. Preserve extensions, access boundaries and historical records. Leave ambiguous items alone. Propose a coherent first batch of up to 20 changes with a reason for each.'
 // Planning packages contain an allowlist of metadata only. Never serialise workspace or provider settings.
-const planPrefs={format:'md',mode:'Consultative',intensity:'Conservative',files:'Names',sizes:false,dates:false,hidden:false,exclude:'',goal:''}
-function packagePanel(){
- const select=(id,label,options)=>'<label>'+label+'<select id="'+id+'" onchange="setPref(this)">'+options.map(([key,name])=>'<option value="'+key+'"'+(planPrefs[id]===key?' selected':'')+'>'+name+'</option>').join('')+'</select></label>'
- const choices=values=>values.map(v=>[v,v])
- const toggle=(id,name)=>'<label class="tick"><input type="checkbox" id="'+id+'" onchange="setPref(this)" '+(planPrefs[id]?'checked':'')+'>'+name+'</label>'
- return '<section class="panel pad package"><h2>AI planning</h2>'+
- '<p>'+esc(defaultBrief)+'</p>'+
- select('intensity','Planning style',choices(['Conservative','Comprehensive','Custom']))+
- '<label>Extra context (optional)<textarea id="llmGoal" rows="3" maxlength="4000" placeholder="For example, focus on Management and leave payroll alone." oninput="planPrefs.goal=this.value;queuePreview()">'+esc(planPrefs.goal)+'</textarea></label>'+
- select('files','File visibility',choices(['Names','Masked names','Folders only']))+
- '<p class="muted">File sizes and modified dates apply to exports only.</p>'+
- '<label>Exclude branches by relative path, one per line<textarea id="exclude" rows="2" placeholder="Management/HR/Private" oninput="setPref(this)">'+esc(planPrefs.exclude)+'</textarea></label>'+
- '<div class="flex wrap">'+toggle('sizes','File sizes')+toggle('dates','Modified dates')+toggle('hidden','Hidden entries')+'</div>'+
- '<p class="muted">No file contents or absolute root paths. Hidden filtering uses available attributes and dot names. Excluding children does not prevent moving their parent.</p>'+
- '<p id="summary" role="status"></p><details><summary>Preview package</summary><pre id="treeJson"></pre></details>'+
- llmAsk()+
- '<h3>Export AI planning package</h3><p>Export directory tree data, instructions, schema and an example. Review names before sharing.</p>'+
- select('format','Export format',[['md','Markdown · Recommended'],['json','JSON'],['zip','ZIP archive']])+
- select('mode','External conversation',choices(['Consultative','Automatic']))+
- '<div class="flex wrap">'+btn('Export package','savePackage()','green')+btn('Copy text','copyPackage()')+'</div><p id="packageStatus" role="status"></p>'+
- '<details><summary>Reference files</summary>'+btn('Download schema','download(1)')+btn('Example plan','download(2)')+(data.some(d=>d.note)?btn('Download requested changes','downloadNotes()'):'')+'</details></section>'
-}
+const planPrefs={format:'md',mode:'Consultative',intensity:'Conservative',files:'Names',sizes:false,dates:false,hidden:false,exclude:'',goal:'',depth:'3',naming:'Preserve existing style',merges:true,renames:true,archives:true,preserve:true,duplicates:true}
 let previewTimer
 function queuePreview(){clearTimeout(previewTimer);previewTimer=setTimeout(updatePreview,250)}
-function setPref(el){planPrefs[el.id]=el.type==='checkbox'?el.checked:el.value;queuePreview()}
+function setPref(el){planPrefs[el.id]=el.type==='checkbox'?el.checked:el.value;if($('brief'))$('brief').textContent=defaultBrief.replace('three folder',planPrefs.depth+' folder');queuePreview()}
 function packageExample(){
  return {schemaVersion:'0.2',snapshotId:'EXAMPLE',id:'example',operations:[
  {id:'one',revision:1,decision:'pending',action:'create',targetIds:['fresh'],destinationParentId:'ROOT',newName:'People'},
@@ -66,8 +45,9 @@ function buildPacket(){
  if(!rows.length)throw Error('No entries are visible. Check scope and exclusions.')
  const examplePlan=packageExample()
  const instructions=guide+' '+(p.mode==='Consultative'?'Discuss recommendations first and wait for agreement before generating JSON.':'Generate JSON immediately.')+' Some entries may be withheld. Never infer missing names.'
- const style={Conservative:'Prioritise high-confidence fixes and minimise disruption.',Comprehensive:'Review every branch for structural improvements, including useful merges.',Custom:'Prioritise the extra context. Without it use conservative judgement.'}[p.intensity]
- const goal=[defaultBrief,p.intensity+' · '+style,p.goal.trim()&&'Extra context: '+p.goal.trim()].filter(Boolean).join('\n')
+ const style={Balanced:'Improve organisation and consolidate related material without rebuilding working structures.',Conservative:'Prioritise high-confidence fixes and minimise disruption.',Comprehensive:'Review every branch for structural improvements, including useful merges.',Custom:'Prioritise the extra context. Without it use conservative judgement.'}[p.intensity]
+ const rules=[['merges','folder merges'],['renames','file renames'],['archives','archiving'],['duplicates','flagging possible duplicates in reasons without assuming identical contents']].map(([k,label])=>(p[k]?'Consider ':'Avoid ')+label+'.')
+ const goal=[defaultBrief.replace('three folder',p.depth+' folder'),'Naming: '+p.naming+'.',...rules,p.preserve&&'Preserve folder names where practical.',p.intensity+' · '+style,p.goal.trim()&&'Extra context: '+p.goal.trim()].filter(Boolean).join('\n')
  const packet={format:'DirectoryDoctor AI planning package',packageVersion:'1.0',snapshotId,instructions,goal,nodes:rows,planSchema:planningSchema,examplePlan}
  const tree=lines.join('\n')
  const md=['# DirectoryDoctor AI planning package 1.0',instructions,'## Goal',goal,'## Snapshot ID',snapshotId,'## Directory tree (quoted names, folders end in /)',tree.split('\n').map(s=>'    '+s).join('\n'),'## Example only',pretty(examplePlan),'## Plan schema',pretty(planningSchema)].join('\n\n')

@@ -32,7 +32,7 @@ Production:
 go build -o bin/DirectoryDoctor.exe .
 ```
 
-Select a folder in Settings. The scan is read-only: names, sizes and timestamps only. Export the tree, import a plan, then review. Dry run records what would happen. Live execution stays locked.
+Select a folder in Plan. The scan is read-only: names, sizes and timestamps only. Export the tree, import a plan, then review. Dry run records what would happen. Live execution stays locked.
 
 Logs and preferences live in `%AppData%\DirectoryDoctor`. The LLM API key is stored in the Windows user credential store, not in plaintext `config.json`; software running as the same user can still read it from the process.
 
@@ -61,10 +61,10 @@ GPL-3.0. See [LICENSE](LICENSE).
 
 ## Plan with AI
 
-1. Scan a folder in the desktop app. Open Settings → AI planning.
+1. Open Plan and select a directory. Use Quick plan to send the current preferences immediately, or continue to Preferences.
 2. Keep the built-in brief or add optional context, select a style and review the preview. Folder names and your goal can still identify people even with masked filenames. Exclusions limit disclosure. Moving a parent can still affect excluded descendants.
 3. Copy or download Markdown, JSON or ZIP for an external assistant. Ask for the final plan as JSON and import it into the same snapshot. Consultative mode allows questions first.
-4. Alternatively, save an OpenAI-compatible provider, key and model in desktop Settings. Click Generate plan to send one request immediately. An empty review opens the validated result automatically. Existing reviews require explicit replacement. This sends selected metadata and instructions to that provider and may incur charges. Direct generation asks for a final plan in one call.
+4. Alternatively, save an OpenAI-compatible provider, key and model in desktop Settings. Click Generate plan to send one request immediately. Validate summarises the proposal. Open it explicitly to replace an existing review and notes. This sends selected metadata and instructions to that provider and may incur charges. Direct generation asks for a final plan in one call.
 5. Review pending changes in Diff. Check the destination and contents of every affected folder before approval. The app remains a simulation.
 
 See [planning instructions](docs/LLM_INSTRUCTIONS.md) and the [plan schema](docs/plan.v0.2.schema.json).

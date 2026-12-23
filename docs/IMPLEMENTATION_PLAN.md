@@ -139,7 +139,13 @@ Provider interface is deferred until a second backend exists. Local disk is the 
 - Tests use synthetic temp directories only.
 
 ### Direct planning
-- [x] Settings → AI planning shares the export brief, style, optional context and visibility filters. Generate plan sends one request to the displayed saved model with inline progress and errors. Export format, conversation mode, dates and sizes affect exports only.
-- [x] Open pending items automatically for an empty review. Preserve existing reviews until explicit replacement. Retain a proposal in memory across Settings redraws for the same snapshot.
+- [x] Plan → Generate shares the export brief, style, optional context and visibility filters. Generate plan sends one request to the displayed saved model with inline progress and errors. Export format, conversation mode, dates and sizes affect exports only.
+- [x] Show the Validate step before opening pending items. Preserve existing reviews until explicit replacement. Retain a proposal in memory across Settings redraws for the same snapshot.
 
 - [x] For duplicate AI targets, let the reviewer select one change per item or skip it. Revalidate the remaining proposal locally before opening it. Duplicate create IDs require manual JSON correction because dependent destinations may be ambiguous.
+
+### Plan wizard
+
+- [x] Default Plan navigation, scan history, Quick plan, planning defaults and portable profiles.
+- [x] Connected AI, external assistant and JSON import feed local validation. Preserve review state across navigation. Keep writes disabled.
+- [x] Test preview state, planning rules, profiles and Quick plan with synthetic data. Native Windows testing remains outstanding.

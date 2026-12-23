@@ -1,10 +1,10 @@
 # Approved review interface
 
-The six files in [frontend/ui](../frontend/ui) reproduce DirectoryDoctor Sites version 9 (source commit `7ce721760d8ae648359757fc7215322450936601`). The repository copy runs offline. Use this version as the visual and interaction reference for desktop integration.
+The original review screens in [frontend/ui](../frontend/ui) reproduce DirectoryDoctor Sites version 9 (source commit `7ce721760d8ae648359757fc7215322450936601`). The repository copy runs offline. Use this version as the visual and interaction reference for desktop integration.
 
 ## Review
 
-The dark header contains Review, Folder tree, Activity, Reset and Settings. The progress indicator counts reviewed decisions, including exclusions and revision requests. The final summary counts approvals separately.
+The dark header contains Plan, Review, Folder tree, Activity, Reset and Settings. The progress indicator counts reviewed decisions, including exclusions and revision requests. The final summary counts approvals separately.
 
 - The queue uses semibold names, action icons, search and filters. Selecting an item shows the source, proposed path, explanation, descendants and decision controls. Narrow windows stack the panes.
 - The source stays read-only. Edit the proposed path in place. Enter or blur commits a valid edit. Escape restores the previous path. A change clears the old approval. Invalid paths need correction.
@@ -29,14 +29,18 @@ Label the directly affected item once on each side. Descendants inherit colour a
 
 ## Settings and plan exchange
 
-Download directory tree produces names, paths, node IDs, snapshot ID, model instructions, schema and an example. File contents are omitted. The user decides whether to share the export. Import by file or paste, validate, then explicitly replace the review. Replacement discards session decisions and notes. Imported decisions always start pending.
+Plan opens by default. Select a directory or recent scan, set preferences, choose a generation method and validate. Quick plan sends the current filtered metadata and planning instructions to the saved provider immediately. Charges may apply. Estimates use roughly four characters per token and indicative standard input prices for three recognised OpenAI models. They exclude output and reasoning.
+
+Connected AI and external packages share planning guidance. The external path supports copying text, Markdown, JSON and ZIP. Paste or import the returned plan against the same snapshot. The demo uses a fixed sample and offers Try example. Resolve conflicting targets locally. The Validate page summarises actions before replacing a review. Review decisions always start pending.
+
+Page changes preserve the in-memory draft and current review. A successful new scan starts a new draft. Settings stores general preferences, planning defaults and named profiles in local browser storage. Profiles can include private context and exclusions. No API credentials are included. Desktop keys remain in Windows Credential Manager. Settings controls change defaults for future scans. Apply Saved defaults in Preferences to use them now.
 
 ## Acceptance walkthrough
 
-1. Check Letter Templates against People / Letters. People has New, both endpoints have Move and Rename, and descendants have no repeated badges.
+1. Open Review. Check Letter Templates against People / Letters. People has New, both endpoints have Move and Rename, and descendants have no repeated badges.
 2. Check Admin.docx under Interview Guides at desktop and narrow widths. Both names should start on the same baseline. Wrap a long label above them and collapse the parent from either side.
 3. Approve, return and edit the path. Verify Pending. Test Escape and an invalid destination.
 4. Try both Checklists collision options and inspect the retained source and renamed copy in Diff.
-5. In Settings try the example and replace the review. Verify four pending changes. An incorrect snapshot ID must fail before replacement.
+5. In Plan → Generate → External assistant try the example and replace the review. Verify four pending changes. An incorrect snapshot ID must fail before replacement.
 
 The DOM tests cover key behaviours. Pixel alignment, browser focus, file downloads and desktop keyboard accessibility still need manual or browser testing.

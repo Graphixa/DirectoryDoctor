@@ -73,6 +73,7 @@ test('aligned rows keep new parents, dual actions and inherited file labels dist
 
 test('editing an approved destination revokes approval',()=>{
   const {document,click,run}=launch()
+  click('Review')
   click('Approve & next')
   run('jump(0)')
   const input=document.querySelector('#dest')
@@ -143,7 +144,7 @@ test('schema matches repository and import cannot authorise a change',()=>{
   const {run,click}=launch()
   const schema=JSON.parse(readFileSync(new URL('../../docs/plan.schema.json',import.meta.url)))
   assert.deepEqual(JSON.parse(run('JSON.stringify(schema)')),schema)
-  click('Settings')
+  click('Continue →');click('Continue →')
   click('Try example')
   click('Replace review with imported plan')
   assert.equal(run('data.length'),4)
@@ -189,8 +190,8 @@ test('demo activity empty state and settings categories',()=>{
   assert.ok(settings.includes('File operations'))
   assert.ok(settings.includes('Safety'))
   assert.ok(settings.includes('About'))
-  assert.ok(settings.includes('Export directory tree'))
-  assert.ok(settings.includes('Import change plan'))
+  assert.ok(settings.includes('Planning defaults'))
+  assert.ok(!settings.includes('Import change plan'))
   assert.equal(settings.includes('Appearance'),false)
 })
 
@@ -330,14 +331,14 @@ test('native LLM generate stays pending and never shows a key', async ()=>{
       }
       throw new Error('unexpected '+url)
     }
-    page=3;settings()
+    chooseMethod('ai')
   `)
   const app=document.getElementById('app').textContent
-  assert.ok(app.includes('LLM'))
+  assert.ok(app.includes('Connected AI'))
   assert.ok(app.includes('Generate plan'))
   assert.ok(app.includes('stay pending'))
   assert.equal(app.includes('sk-live'),false)
-  assert.ok(document.querySelector('#llmKey'))
+  assert.equal(document.querySelector('#llmKey'),null)
   await run('generatePlan()')
   assert.equal(run('proposal.items[0].status'),'Pending')
   assert.equal(run('proposal.items[0].decision'),'pending')
@@ -346,7 +347,7 @@ test('native LLM generate stays pending and never shows a key', async ()=>{
 
 test('AI package formats share a filtered tree and versioned schema',()=>{
  const {run,click,document}=launch()
- click('Settings')
+ click('Continue →');click('Continue →')
  assert.equal(document.querySelector('#format').value,'md')
  assert.match(document.querySelector('#treeJson').textContent,/DirectoryDoctor AI planning package/)
  assert.deepEqual(JSON.parse(run('JSON.stringify(planningSchema)')),JSON.parse(readFileSync(new URL('../../docs/plan.v0.2.schema.json',import.meta.url))))
@@ -384,7 +385,7 @@ test('ZIP footer links to the package directory',async()=>{
 test('one click sends the shared brief and opens pending review after a settings redraw',async()=>{
  const {run,document,click}=launch()
  run(`
-  workspace.native=true;llm.hasKey=true;page=3;data=[]
+  workspace.native=true;llm.hasKey=true;page=4;data=[]
   window.calls=[]
   window.fetch=async(url,opts)=>{
    if(url==='/api/plan/generate'){
@@ -394,17 +395,19 @@ test('one click sends the shared brief and opens pending review after a settings
    }
    return {ok:true,text:async()=>'{}'}
   }
-  settings()
+  chooseMethod('ai')
  `)
  click('Generate plan')
  assert.equal(document.querySelector('#generate').disabled,true)
- run('settings();generatePlan()')
+ run('page=3;draw();page=4;draw();generatePlan()')
  assert.equal(run('calls.length'),1)
  assert.equal(run('calls[0].goal'),run('buildPacket().goal'))
  assert.match(run('calls[0].goal'),/Organise the scanned directory/)
  assert.ok(readFileSync(new URL('../../internal/app/llm.go',import.meta.url),'utf8').includes(run('defaultBrief')))
  run('finish()')
  await new Promise(resolve=>setTimeout(resolve,0))
+ assert.equal(run('step'),3)
+ click('Review AI plan')
  assert.equal(run('page'),0)
  assert.equal(run('data[0].decision'),'pending')
 })
@@ -412,7 +415,7 @@ test('one click sends the shared brief and opens pending review after a settings
 test('extra context and provider failure stay beside the action',async()=>{
  const {run,document}=launch()
  run(`
-  workspace.native=true;llm.hasKey=true;page=3;settings()
+  workspace.native=true;llm.hasKey=true;chooseMethod('ai')
   planPrefs.goal='Organise Management'
   window.fetch=async(url,opts)=>{
    window.sent=JSON.parse(opts.body)
@@ -428,7 +431,7 @@ test('extra context and provider failure stay beside the action',async()=>{
 test('resolve duplicate AI targets locally without losing other selected files',async()=>{
  const {run,document}=launch()
  run(`
-  workspace.native=true;llm.hasKey=true;page=3;settings()
+  workspace.native=true;llm.hasKey=true;chooseMethod('ai')
   window.requests=[]
   window.fetch=async(url,opts)=>{
    requests.push(url)
@@ -454,4 +457,65 @@ test('resolve duplicate AI targets locally without losing other selected files',
  assert.equal(run('check.plan.operations[0].targetIds.join()'),'y')
  assert.equal(run('check.plan.operations[1].targetIds.join()'),'x')
  assert.equal(run('proposal.items[0].decision'),'pending')
+})
+
+test('Plan opens first and draft preferences, JSON and review survive navigation',()=>{
+ const {document,run,click}=launch()
+ assert.equal(document.querySelector('h1').textContent,'Plan')
+ run("data[0].note='Retain';data[0].status='Approved'")
+ click('Continue →')
+ run("document.querySelector('#depth').value='5';setPref(document.querySelector('#depth'));planPrefs.goal='Preserve HR';planPrefs.intensity='Balanced'")
+ click('Continue →')
+ assert.match(run('buildPacket().goal'),/5 folder levels/)
+ assert.match(run('buildPacket().goal'),/Preserve HR/)
+ run("setDraft('draft text')")
+ click('Settings');click('Folder tree');click('Review');click('Plan')
+ assert.equal(document.querySelector('#json').value,'draft text')
+ click('Try example')
+ click('Settings');click('Return to Plan')
+ assert.equal(run('step'),3)
+ assert.equal(run('data[0].note'),'Retain')
+ assert.equal(run('data[0].status'),'Approved')
+ assert.equal(run('candidate.length'),4)
+})
+
+test('portable profiles accept known planning fields only',()=>{
+ const {run}=launch()
+ const safe=JSON.parse(run('JSON.stringify(cleanPrefs({intensity:"Balanced",depth:"99",files:"Folders only",apiKey:"secret",hidden:"yes"}))'))
+ assert.equal(safe.intensity,'Balanced')
+ assert.equal(safe.depth,'3')
+ assert.equal(safe.hidden,false)
+ assert.equal(safe.files,'Folders only')
+ assert.equal('apiKey' in safe,false)
+})
+
+test('Quick plan starts one request and preserves an existing review until replaced',async()=>{
+ const {run,click}=launch()
+ run(`
+  workspace.native=true; llm.hasKey=true; workspace.root='HR'
+  data[0].note='Unsaved note'
+  window.sent=0
+  window.fetch=async(url,opts)=>{
+   sent++
+   return {ok:true,text:async()=>JSON.stringify({items:[{id:'op',from:'HR/a',to:'HR/b',type:'Rename'}]})}
+  }
+  draw()
+ `)
+ click('Quick plan')
+ await new Promise(resolve=>setTimeout(resolve,0))
+ assert.equal(run('step'),3)
+ assert.equal(run('sent'),1)
+ assert.equal(run('data[0].note'),'Unsaved note')
+ assert.equal(run('proposal.items[0].decision'),'pending')
+})
+
+test('failed rescan retains the review and draft',async()=>{
+ const {run}=launch()
+ run(`
+  workspace.native=true;data[0].note='Retain';draft='Keep'
+  window.fetch=async()=>({ok:true,text:async()=>JSON.stringify({snapshotId,scan:{running:false,error:'Unavailable'}})})
+ `)
+ await run('pollScan()')
+ assert.equal(run('data[0].note'),'Retain')
+ assert.equal(run('draft'),'Keep')
 })

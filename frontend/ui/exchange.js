@@ -42,16 +42,11 @@ function demoSettingsExtra(){
   '</section><section class="panel pad"><h2>About</h2><p class="muted">DirectoryDoctor demo · Refreshing clears this session.</p></section>'
 }
 function settings(){
- const intro=workspace.native?'<h1>Settings</h1><p class="muted">Workspace &nbsp; / &nbsp; JSON v0.2 · Local folder</p>':'<h1>Settings</h1><p class="muted">Plan exchange &nbsp; / &nbsp; JSON v0.2 · Demo workspace</p>'
- const extra=workspace.native&&typeof workspacePanel==='function'?workspacePanel():packagePanel()+'</div><div class="settingsStack">'
- $('app').innerHTML=intro+
- '<div class="exchange"><div class="settingsStack">'+extra+
- (workspace.native?'':importPanel()+demoSettingsExtra())+'</div></div>'
- updatePreview();renderGeneration();$('json').value=draft;candidate=null
+ $('app').innerHTML='<div class="flow"><h1>Settings</h1><p class="muted">Saved preferences for future plans</p><div class="exchange"><div class="settingsStack">'+(workspace.native?llmPanel():'')+defaultsPanel()+'</div><div class="settingsStack">'+generalPanel()+(workspace.native?workspacePanel():demoSettingsExtra())+btn('Return to Plan','page=4;draw()','green')+'</div></div></div>'
  if(workspace.native&&typeof fillLLMModels==='function')fillLLMModels()
 }
 function importPanel(){return  '<section class="panel pad"><h2>Import change plan</h2><p class="muted">Choose a JSON file or paste a plan. '+(workspace.native?'The desktop app validates the plan against this snapshot.':'Validation runs in this browser.')+' No files are changed.</p>'+
- '<input type="file" aria-label="Choose plan JSON" accept=".json,.ddplan,application/json" onchange="readPlan(this)"><textarea id="json" rows="9" placeholder="Paste your plan JSON here" aria-label="Plan JSON" spellcheck="false" oninput="setDraft(this.value)"></textarea><div class="flex wrap">'+btn('Validate plan','validatePlan()','green')+(workspace.native?'':btn('Try example','setDraft(pretty(example));validatePlan()','plain'))+'</div><div id="result" role="status"></div></section>'}
+ btn('Paste AI response','pasteResponse()','plain')+'<input type="file" aria-label="Choose plan JSON"  accept=".json,.ddplan,application/json" onchange="readPlan(this)"><textarea id="json" rows="9" placeholder="Paste your plan JSON here" aria-label="Plan JSON" spellcheck="false" oninput="setDraft(this.value)"></textarea><div class="flex wrap">'+btn('Validate plan','validatePlan()','green')+(workspace.native?'':btn('Try example','setDraft(pretty(example));validatePlan()','plain'))+'</div><div id="result" role="status"></div></section>'}
 function llmAsk(){
  if(!workspace.native)return ''
  if(!llm.hasKey)return '<h3>Ask a saved LLM</h3><p class="muted">Optional. Save an OpenAI or compatible API key in LLM settings. Scan, import and dry-run work without one.</p>'
@@ -62,11 +57,19 @@ let generating=false, proposal=null, generationMessage=''
 function renderGeneration(){
  const box=$('generationStatus')
  if(!box)return
+ if($('generate')){
  $('generate').disabled=generating
  $('generate').textContent=generating?'Generating…':'Generate plan'
+ }
  box.innerHTML=generationMessage
- if(repair?.snapshotId===snapshotId)box.innerHTML+=repairPanel()
- if(proposal&&proposal.snapshot===snapshotId){
+ if(repair?.snapshotId===snapshotId){
+  box.innerHTML+=repairPanel()
+  box.querySelectorAll('select').forEach(el=>{
+   el.value=repairChoices.get(el.id)||''
+   el.onchange=()=>repairChoices.set(el.id,el.value)
+  })
+ }
+ if(proposal&&proposal.snapshot===snapshotId&&step===3){
   const items=proposal.items
   box.innerHTML+='<p><b>'+items.length+' pending changes</b> · '+items.filter(d=>d.block).length+' conflicts.</p>'+
     (data.length?'<p>Opening replaces the current review and notes.</p>':'')+
@@ -85,9 +88,9 @@ async function generatePlan(){
  generating=true
  try{
   if(workspace.scan?.running)throw Error('Wait for the scan to finish.')
-  if($('llmProvider').value!==llm.provider||$('manualModel').value.trim()||$('llmModel').value!==llm.model||llm.changing||(llm.provider==='compatible'&&$('llmBaseURL').value.trim()!==llm.baseURL))throw Error('Save your provider and model settings before generating.')
+  if(llm.changing)throw Error('Save or cancel the key change in Settings first.')
   const packet=buildPacket()
-  proposal=null;repair=null
+  proposal=null;repair=null;repairChoices.clear();candidate=null;readId++
   generationMessage='<p>Asking '+esc(llm.model)+' to organise '+packet.rows.length+' entries. This can take up to 90 seconds.</p>'
   renderGeneration()
   const j=await api('POST','/api/plan/generate',{goal:packet.goal,snapshotId,scope:packet.rows.map(n=>n.id),mask:planPrefs.files==='Masked names',endpoint:llm.baseURL||llmDefaultBase(llm.provider),model:llm.model})
@@ -95,14 +98,14 @@ async function generatePlan(){
   if(!j?.items?.length)throw Error('No changes proposed. Try adding context or changing the planning style.')
   proposal={snapshot,items:pendingItems(j.items)}
   generationMessage=''
-  if(page===3&&!data.length&&$('generationStatus'))reviewProposal()
  }catch(e){
   if(e.repairPlan?.snapshotId===snapshotId)repair=e.repairPlan
   generationMessage=e.findings?.length?formatFindings(e):'<p class="warn">'+esc(e.message||'Generation failed. Check the provider settings.')+'</p>'
- }finally{generating=false;renderGeneration()}
+ }finally{generating=false;if(repair||proposal)finishWizard();else if(page===4)draw();renderGeneration()}
 }
 // Keep choices local until the full revised proposal passes the normal preview API.
 let repair=null
+const repairChoices=new Map()
 function repeatedTargets(plan){
  const groups=new Map()
  plan.operations.forEach((op,index)=>{
@@ -142,7 +145,7 @@ function repairPanel(){
 function editRepair(){
  if(repair?.snapshotId!==snapshotId)return
  if(draft.trim()&&draft!==pretty(repair)&&!window.confirm('Replace the JSON draft in Import change plan?'))return
- setDraft(pretty(repair));$('json').focus()
+ method='import';goStep(2);setDraft(pretty(repair));$('json').focus()
 }
 async function resolveTargets(){
  const original=repair,box=$('repairStatus')
@@ -154,24 +157,33 @@ async function resolveTargets(){
  box.textContent='Validating…'
  try{
   const j=await api('POST','/api/plan',{preview:true,imported:true,plan:{...original,operations}})
-  if(original!==repair||snapshotId!==original.snapshotId||box!==$('repairStatus'))return
+  if(original!==repair||snapshotId!==original.snapshotId)return
   if(!j?.items?.length)throw Error('No reviewable changes returned.')
   proposal={snapshot:snapshotId,items:pendingItems(j.items)}
   repair=null;generationMessage='Choices validated locally.'
-  renderGeneration()
+  finishWizard()
  }catch(e){box.innerHTML=e.findings?.length?formatFindings(e):esc(e.message)}
 }
 function pendingItems(items){
- return items.map((d,i)=>({...d,i,files:d.files||[],choices:d.choices||{},status:'Pending',decision:'pending'}))
+ return items.map((d,i)=>({...d,i,why:d.why||'Proposed change',files:d.files||[],choices:d.choices||{},status:'Pending',decision:'pending'}))
 }
 let readId=0
 function setDraft(s){readId++;draft=s;candidate=null;$('json').value=s;$('result').textContent=''}
+async function pasteResponse(){
+ const box=$('json'),revision=readId
+ try{
+  const text=await navigator.clipboard.readText()
+  if(box!==$('json')||revision!==readId)return
+  setDraft(text.trim().replace(/^```(?:json)?\s*([\s\S]*?)\s*```$/i,'$1'))
+  box.focus()
+ }catch{if(box===$('json')){box.focus();$('result').textContent='Paste your JSON here using the keyboard.'}}
+}
 async function readPlan(input){
  const file=input.files[0];if(!file)return
  input.value='';setDraft('');const id=readId
  try{if(file.size>1000000)throw Error('Select a file smaller than 1 MB.')
- const s=await file.text();if(readId===id&&page===3){setDraft(s);validatePlan()}}
- catch(e){if(page===3&&readId===id)$('result').textContent=e.message}
+ const s=await file.text();if(readId===id){draft=s;if($('json')){setDraft(s);validatePlan()}}}
+ catch(e){if($('result')&&readId===id)$('result').textContent=e.message}
 }
 function parsePlan(raw){
  const requireOK=(ok,msg)=>{if(!ok)throw Error(msg)}
@@ -232,7 +244,8 @@ function parsePlan(raw){
  return out
 }
 function showValid(list){
- $('result').innerHTML='<div class="warn"><b>Valid plan · '+list.length+' changes</b><p>'+list.filter(d=>d.block).length+' conflicts. Opening replaces this review and its notes. Every change starts pending.</p></div><div class="preview">'+list.map(d=>'<p><b>'+d.type+'</b> · '+esc(d.from)+'<br>To '+esc(d.to)+'</p>').join('')+'</div>'+btn('Replace review with imported plan','openPlan()','green')
+ if(page!==4||step!==3){finishWizard();return}
+ $('result').innerHTML='<div class="warn"><b>Valid plan · '+list.length+' changes</b><p>'+list.filter(d=>d.block).length+' conflicts. '+(data.length?'Opening replaces this review and its notes. ':'')+'Every change starts pending.</p></div><div class="preview">'+list.map(d=>'<p><b>'+d.type+'</b> · '+esc(d.from)+'<br>To '+esc(d.to)+'</p>').join('')+'</div>'+btn(data.length?'Replace review with imported plan':'Continue to review','openPlan()','green')
 }
 function formatFindings(j){
  const list=j&&j.findings||[]
@@ -240,7 +253,8 @@ function formatFindings(j){
  return list.map(f=>'<div class="warn"><b>'+esc((f.operationId?f.operationId+' · ':'')+f.code)+'</b><p>'+esc(f.message)+(f.hint?' '+esc(f.hint):'')+'</p></div>').join('')
 }
 function validatePlan(){
- candidate=null
+ if(generating)return
+ proposal=null;repair=null;generationMessage='';candidate=null
  if(workspace.native){validateNative();return}
  try{candidate=parsePlan(draft);showValid(candidate)}catch(e){$('result').textContent=e.message}
 }
@@ -253,13 +267,14 @@ async function validateNative(){
   const r=await fetch('/api/plan',{method:'POST',headers:{Accept:'application/json','Content-Type':'application/json'},body:JSON.stringify({preview:true,imported:true,plan:p})})
   const text=await r.text();let j=null
   try{j=text?JSON.parse(text):null}catch{throw Error(text||r.statusText)}
-  if(request!==readId||box!==$('result'))return
+  if(request!==readId)return
   if(!r.ok){box.innerHTML=formatFindings(j||{});return}
-  candidate=(j.items||[]).map((d,i)=>({...d,i,files:d.files||[],choices:d.choices||{},status:'Pending',decision:'pending'}));showValid(candidate)
+  candidate=(j.items||[]).map((d,i)=>({...d,i,why:d.why||'Proposed change',files:d.files||[],choices:d.choices||{},status:'Pending',decision:'pending'}));showValid(candidate)
  }catch(e){box.textContent=e.message}
 }
 function openPlan(){
  if(!candidate)return
+ step=0;proposal=null;repair=null;generationMessage=''
  data=candidate;candidate=null;readId++;done=false;imported=true;logs=['Imported '+data.length+' pending changes'];after=false;jump(0)
  if(workspace.native&&typeof persistReview==='function')persistReview(true)
 }

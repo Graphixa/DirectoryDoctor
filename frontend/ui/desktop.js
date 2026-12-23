@@ -8,7 +8,7 @@ async function bootNative(){
   imported=false
   logs=[]
   done=false
-  try{await refreshNative()}catch(e){workspace.error=String(e.message||e)}
+  try{await refreshNative();if(llm.hasKey)method='ai'}catch(e){workspace.error=String(e.message||e)}
   draw()
 }
 async function refreshNative(){
@@ -56,6 +56,8 @@ async function rescanLast(){
   await startScan(path)
 }
 async function startScan(path){
+  if(generating||workspace.scan?.running)return
+  if((data.length||proposal||draft||repair)&&!window.confirm('A new scan replaces the current snapshot, draft and review. Continue?'))return
   workspace.error=''
   try{
     await api('POST','/api/scan',{path})
@@ -66,11 +68,12 @@ async function pollScan(){
   for(;;){
     const s=await api('GET','/api/scan')
     applyStatus(s)
-    draw()
+    if(s.scan?.running&&page===4)draw()
     if(!s.scan||!s.scan.running){
-      if(s.snapshotId){
+      if(s.snapshotId&&!s.scan?.error&&s.snapshotId!==snapshotId){
         hydrateGraph(await api('GET','/api/snapshot'))
-        data=[]
+        rememberDirectory(workspace.root)
+        data=[];idx=0;done=false;filter='All';q=''
         imported=false
         logs.unshift('Scanned '+esc(s.root)+' · '+s.nodeCount+' entries')
       }
@@ -88,6 +91,7 @@ function hydrateProposed(list){
   if(Array.isArray(list))proposed.push(...list)
 }
 function hydrateGraph(snap){
+  if(snapshotId!==snap.id)resetPlanning()
   snapshotId=snap.id||''
   nodes.length=0
   byPath.clear()
@@ -135,15 +139,17 @@ async function persistReview(isImport){
 async function loadActivity(){
   try{activity=await api('GET','/api/activity')}catch(e){activity={format:'DirectoryDoctor execution report',dryRun:false,executionEnabled:false,recoverable:false,recovery:'Live execution is locked. Recovery for real filesystem changes is not available.',events:[],error:e.message}}
 }
-function workspacePanel(){
+function scanPanel(){
   if(!workspace.native)return ''
   const scan=workspace.scan||{}
-  return '<section class="panel pad"><h2>General / Scanning</h2>'+
+  return '<section class="panel pad"><h2>Select directory</h2>'+
     (workspace.root?'<div class="row root">'+icon('folder')+'<span>'+esc(workspace.root)+'</span></div><p class="muted">'+workspace.nodeCount+' entries'+(workspace.errorCount?' · '+workspace.errorCount+' skipped':'')+'</p>':'<p class="muted">Select a folder to scan. DirectoryDoctor only reads names and metadata. Nothing is moved or deleted.</p>')+
     (scan.running?'<p class="muted">Scanning… '+scan.visited+' items</p>'+btn('Cancel scan','cancelScan()','plain'):btn('Select directory','pickDirectory()','green')+(workspace.lastDirectory||workspace.root?btn('Rescan','rescanLast()','plain'):''))+
     (workspace.error?'<p class="warn">'+esc(workspace.error)+'</p>':'')+
-    '</section>'+packagePanel()+'</div><div class="settingsStack">'+llmPanel()+importPanel()+
-    '<section class="panel pad"><h2>File operations</h2><p class="muted">Dry run is the only run mode. Live filesystem writes stay locked and cannot be turned on from this screen.</p>'+
+    '</section>'
+}
+function workspacePanel(){
+  return '<section class="panel pad"><h2>File operations</h2><p class="muted">Dry run is the only run mode. Live filesystem writes stay locked and cannot be turned on from this screen.</p>'+
     (workspace.planId&&workspace.snapshotId?btn('Dry run','startDryRun()','green'):'<p class="muted">Import and approve a plan, then run a dry run from Review plan.</p>')+
     '</section><section class="panel pad"><h2>Safety</h2><p class="muted">Execution is locked. Dry run is the only run mode.</p><p class="muted">No files were changed. Dry-run steps cannot be rolled back because nothing moved.</p>'+
     btn('Download JSON','downloadReport()')+btn('Download text','downloadReportText()')+
