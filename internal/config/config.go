@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const appName = "DirectoryDoctor"
@@ -12,6 +13,9 @@ type File struct {
 	LastDirectory string   `json:"lastDirectory,omitempty"`
 	MaxDepth      int      `json:"maxDepth,omitempty"`
 	Exclude       []string `json:"exclude,omitempty"`
+	LLMProvider   string   `json:"llmProvider,omitempty"`
+	LLMBaseURL    string   `json:"llmBaseURL,omitempty"`
+	LLMModel      string   `json:"llmModel,omitempty"`
 }
 
 func Dir() (string, error) {
@@ -52,6 +56,15 @@ func Load() File {
 	if json.Unmarshal(b, &f) != nil {
 		return File{}
 	}
+	var legacy struct {
+		Key string `json:"llmAPIKey"`
+	}
+	if json.Unmarshal(b, &legacy) != nil {
+		return f
+	}
+	if k := strings.TrimSpace(legacy.Key); k != "" && SetLLMKey(k) == nil {
+		_ = Save(f) // wipe plaintext only after the vault write succeeds
+	}
 	return f
 }
 
@@ -64,5 +77,5 @@ func Save(f File) error {
 	if err != nil {
 		return err
 	}
-	return os.WriteFile(p, b, 0o644)
+	return os.WriteFile(p, b, 0o600)
 }

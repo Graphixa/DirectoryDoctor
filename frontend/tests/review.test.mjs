@@ -214,3 +214,131 @@ test('LLM instructions stay in sync with the export guide',()=>{
   const {run}=launch()
   assert.ok(md.includes(run('guide')))
 })
+
+test('demo settings do not collect an LLM key',()=>{
+  const {document,click}=launch()
+  click('Settings')
+  assert.equal(document.querySelector('#llmKey'),null)
+  assert.equal(document.querySelector('#llmProvider'),null)
+  assert.equal(document.getElementById('app').textContent.includes('Key stored locally'),false)
+})
+
+test('native LLM settings need a key before listing models',()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=true
+    llm.hasKey=false
+    page=3;settings()
+  `)
+  assert.ok(document.querySelector('#llmProvider'))
+  assert.ok(document.querySelector('#llmKey'))
+  const model=document.querySelector('#llmModel')
+  assert.ok(model)
+  assert.equal(model.disabled,true)
+  assert.ok(document.getElementById('app').textContent.includes('Save a key first'))
+  assert.ok([...document.querySelectorAll('#llmProvider option')].some(o=>o.value==='openrouter'))
+})
+
+test('native LLM settings mask a stored key until Change', async ()=>{
+  const {document,click,run}=launch()
+  run(`
+    workspace.native=true
+    llm.hasKey=true
+    window.fetch=async (url,opts)=>{
+      if(String(url).includes('/api/settings/models')){
+        return {ok:true,status:200,statusText:'OK',text:async()=>JSON.stringify({models:['gpt-4o-mini'],llmModel:'gpt-4o-mini'})}
+      }
+      if(String(url).includes('/api/settings')){
+        const body=JSON.parse((opts&&opts.body)||'{}')
+        window.__llmPosts=window.__llmPosts||[]
+        window.__llmPosts.push(body)
+        return {ok:true,status:200,statusText:'OK',text:async()=>JSON.stringify({hasKey:!body.clearKey,llmProvider:'openai',llmModel:'gpt-4o-mini'})}
+      }
+      throw new Error('unexpected '+url)
+    }
+    page=3;settings()
+  `)
+  const key=()=>document.querySelector('#llmKey')
+  assert.equal(key().type,'password')
+  assert.equal(key().disabled,true)
+  assert.equal(key().readOnly,true)
+  assert.equal(key().value,'••••••••••••••••')
+  assert.ok(document.getElementById('app').textContent.includes('Change API key'))
+  assert.equal(document.getElementById('app').textContent.includes('Key saved'),false)
+  click('Change API key')
+  assert.equal(key().disabled,false)
+  assert.equal(key().value,'')
+  assert.ok(key().placeholder.includes('Paste new key'))
+  click('Cancel')
+  assert.equal(key().disabled,true)
+  assert.equal(key().value,'••••••••••••••••')
+  await run('saveLLM()')
+  assert.equal('llmAPIKey' in run('window.__llmPosts[0]'),false)
+  click('Change API key')
+  await run('saveLLM()')
+  assert.equal('llmAPIKey' in run('window.__llmPosts[1]'),false)
+  assert.equal(key().disabled,true)
+  assert.equal(key().value,'••••••••••••••••')
+  click('Change API key')
+  await run("$('llmKey').value='sk-live-new';saveLLM()")
+  assert.equal(run('window.__llmPosts[2].llmAPIKey'),'sk-live-new')
+  assert.equal(key().disabled,true)
+  assert.equal(key().value,'••••••••••••••••')
+  assert.equal(document.getElementById('app').textContent.includes('sk-live-new'),false)
+  await run('clearLLM()')
+  assert.equal(run('window.__llmPosts[3].clearKey'),true)
+  assert.equal(key().disabled,false)
+  assert.equal(key().value,'')
+  assert.equal(document.getElementById('app').textContent.includes('Change API key'),false)
+})
+
+test('native LLM settings list models after a key is saved', async ()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=true
+    llm.hasKey=true
+    window.fetch=async (url)=>{
+      if(String(url).includes('/api/settings/models')){
+        return {ok:true,status:200,statusText:'OK',text:async()=>JSON.stringify({models:['gpt-4o-mini','gpt-4o'],llmModel:'gpt-4o-mini'})}
+      }
+      throw new Error('unexpected '+url)
+    }
+    page=3;settings()
+  `)
+  await run('fillLLMModels()')
+  const opts=[...document.querySelectorAll('#llmModel option')].map(o=>o.value)
+  assert.ok(opts.includes('gpt-4o'))
+  assert.ok(opts.includes('gpt-4o-mini'))
+  assert.equal(document.querySelector('#llmModel').disabled,false)
+  assert.ok(document.getElementById('llmModelsHint').textContent.includes('models available'))
+})
+
+test('native LLM generate stays pending and never shows a key', async ()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=true
+    llm.hasKey=true
+    snapshotId='scan-1'
+    window.fetch=async (url)=>{
+      if(String(url).includes('/api/settings/models')){
+        return {ok:true,status:200,statusText:'OK',text:async()=>JSON.stringify({models:['gpt-4o-mini'],llmModel:'gpt-4o-mini'})}
+      }
+      if(String(url).includes('/api/plan/generate')){
+        const body=JSON.stringify({ok:true,items:[{id:'op1',i:0,from:'HR/a.txt',to:'HR/b.txt',type:'Rename',status:'Pending',decision:'pending'}],plan:{schemaVersion:'0.1',id:'p',snapshotId:'scan-1',operations:[{id:'op1',revision:1,action:'rename',targetIds:['f'],newName:'b.txt',decision:'pending'}]}})
+        return {ok:true,status:200,statusText:'OK',text:async()=>body}
+      }
+      throw new Error('unexpected '+url)
+    }
+    page=3;settings()
+  `)
+  const app=document.getElementById('app').textContent
+  assert.ok(app.includes('LLM'))
+  assert.ok(app.includes('Generate plan'))
+  assert.ok(app.includes('stay pending'))
+  assert.equal(app.includes('sk-live'),false)
+  assert.ok(document.querySelector('#llmKey'))
+  await run('generatePlan()')
+  assert.equal(run('candidate[0].status'),'Pending')
+  assert.equal(run('candidate[0].decision'),'pending')
+  assert.ok(document.getElementById('result').textContent.includes('pending'))
+})

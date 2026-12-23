@@ -1,15 +1,20 @@
 package app
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Graphixa/DirectoryDoctor/internal/config"
 )
 
 func isolateConfig(t *testing.T) {
@@ -17,6 +22,22 @@ func isolateConfig(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("APPDATA", dir)
 	t.Setenv("XDG_CONFIG_HOME", dir)
+	config.UseMemoryVault()
+}
+
+func assertConfigJSONHidesKey(t *testing.T, secret string) {
+	t.Helper()
+	dir, err := config.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := os.ReadFile(filepath.Join(dir, "config.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), secret) || strings.Contains(string(b), "llmAPIKey") {
+		t.Fatalf("config.json has key material: %s", b)
+	}
 }
 
 func newAPI(t *testing.T, pick func() (string, error)) *API {
@@ -689,6 +710,308 @@ func assertAudit(t *testing.T, body map[string]any, from, to, planID string) {
 	}
 	if !journal || !decision || !note {
 		t.Fatalf("expected journal+decision+note: %v", events)
+	}
+}
+
+func TestLLMSettingsHideKey(t *testing.T) {
+	isolateConfig(t)
+	secret := "sk-test-secret-do-not-leak"
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	res, err := http.Post(srv.URL+"/api/settings", "application/json", strings.NewReader(`{"llmProvider":"openai","llmModel":"gpt-4o-mini","llmAPIKey":"`+secret+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readJSON(t, res)
+	if saved["hasKey"] != true {
+		t.Fatalf("hasKey: %v", saved)
+	}
+	if blob, _ := json.Marshal(saved); strings.Contains(string(blob), secret) {
+		t.Fatalf("settings response leaked key: %s", blob)
+	}
+	if _, ok := saved["llmAPIKey"]; ok {
+		t.Fatalf("settings response included llmAPIKey: %v", saved)
+	}
+
+	res, err = http.Get(srv.URL + "/api/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readJSON(t, res)
+	if got["hasKey"] != true || got["llmProvider"] != "openai" {
+		t.Fatalf("get settings: %v", got)
+	}
+	if blob, _ := json.Marshal(got); strings.Contains(string(blob), secret) {
+		t.Fatalf("get settings leaked key: %s", blob)
+	}
+	if _, ok := got["llmAPIKey"]; ok {
+		t.Fatalf("GET settings included llmAPIKey: %v", got)
+	}
+	assertConfigJSONHidesKey(t, secret)
+
+	res, err = http.Post(srv.URL+"/api/plan/generate", "application/json", strings.NewReader(`{"goal":"tidy"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusNotFound {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	missing := readJSON(t, res)
+	if blob, _ := json.Marshal(missing); strings.Contains(string(blob), secret) {
+		t.Fatalf("generate error leaked key: %s", blob)
+	}
+
+	res, err = http.Post(srv.URL+"/api/settings", "application/json", strings.NewReader(`{"clearKey":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cleared := readJSON(t, res)
+	if cleared["hasKey"] != false {
+		t.Fatalf("clear: %v", cleared)
+	}
+	if config.HasLLMKey() {
+		t.Fatal("vault still has key after clear")
+	}
+}
+
+func TestLLMDummyMaskNotStored(t *testing.T) {
+	isolateConfig(t)
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	body := `{"llmProvider":"openai","llmAPIKey":"••••••••••••••••"}`
+	res, err := http.Post(srv.URL+"/api/settings", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readJSON(t, res)
+	if got["hasKey"] != false {
+		t.Fatalf("dummy treated as key: %v", got)
+	}
+	if config.HasLLMKey() {
+		t.Fatal("dummy stored in vault")
+	}
+	if _, ok := got["llmAPIKey"]; ok {
+		t.Fatalf("response included llmAPIKey: %v", got)
+	}
+}
+
+func TestLLMModelsNeedKeyAndHideKey(t *testing.T) {
+	isolateConfig(t)
+	secret := "sk-test-secret-do-not-leak"
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	res, err := http.Get(srv.URL + "/api/settings/models?llmAPIKey=" + url.QueryEscape(secret))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	missing := readJSON(t, res)
+	errObj, _ := missing["error"].(map[string]any)
+	msg, _ := errObj["message"].(string)
+	if errObj["code"] != "no_key" || !strings.Contains(msg, "API key") {
+		t.Fatalf("empty key: %v", missing)
+	}
+	if blob, _ := json.Marshal(missing); strings.Contains(string(blob), secret) {
+		t.Fatalf("no-key response leaked key: %s", blob)
+	}
+
+	var gotAuth, gotPath, gotRawQuery string
+	models := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		gotPath = r.URL.Path
+		gotRawQuery = r.URL.RawQuery
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"data": []any{
+				map[string]any{"id": "gpt-4o"},
+				map[string]any{"id": "gpt-4o-mini"},
+			},
+		})
+	}))
+	t.Cleanup(models.Close)
+
+	res, err = http.Post(srv.URL+"/api/settings", "application/json", strings.NewReader(`{"llmProvider":"compatible","llmBaseURL":`+jsonString(models.URL+"/v1")+`,"llmAPIKey":`+jsonString(secret)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readJSON(t, res)
+	if saved["hasKey"] != true {
+		t.Fatalf("hasKey: %v", saved)
+	}
+	if blob, _ := json.Marshal(saved); strings.Contains(string(blob), secret) {
+		t.Fatalf("settings response leaked key: %s", blob)
+	}
+	if _, ok := saved["llmAPIKey"]; ok {
+		t.Fatalf("settings response included llmAPIKey: %v", saved)
+	}
+	assertConfigJSONHidesKey(t, secret)
+
+	res, err = http.Get(srv.URL + "/api/settings/models")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := readJSON(t, res)
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("models: %d %v", res.StatusCode, got)
+	}
+	if blob, _ := json.Marshal(got); strings.Contains(string(blob), secret) {
+		t.Fatalf("models response leaked key: %s", blob)
+	}
+	ids, _ := got["models"].([]any)
+	if len(ids) != 2 || ids[0] != "gpt-4o" || ids[1] != "gpt-4o-mini" {
+		t.Fatalf("model ids: %v", got["models"])
+	}
+	if gotAuth != "Bearer "+secret {
+		t.Fatalf("auth: %q", gotAuth)
+	}
+	if !strings.HasSuffix(gotPath, "/models") {
+		t.Fatalf("path: %s", gotPath)
+	}
+	if gotRawQuery != "" {
+		t.Fatalf("provider request carried a query: %s", gotRawQuery)
+	}
+}
+
+func TestLLMGenerateStripsApprovalAndHidesKey(t *testing.T) {
+	isolateConfig(t)
+	secret := "sk-test-secret-do-not-leak"
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var snapID, fileID, gotAuth string
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		plan := map[string]any{
+			"schemaVersion": "0.1", "id": "llm-plan", "snapshotId": snapID,
+			"operations": []any{map[string]any{
+				"id": "op1", "revision": 1, "action": "rename",
+				"targetIds": []string{fileID}, "newName": "b.txt", "decision": "approved",
+			}},
+		}
+		content, _ := json.Marshal(plan)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"choices": []any{map[string]any{"message": map[string]any{"content": "```json\n" + string(content) + "\n```"}}},
+		})
+	}))
+	t.Cleanup(llm.Close)
+
+	var logs bytes.Buffer
+	api := newAPI(t, nil)
+	api.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	if err := config.SetLLMKey(secret); err != nil {
+		t.Fatal(err)
+	}
+	api.cfg.LLMProvider = "compatible"
+	api.cfg.LLMBaseURL = llm.URL + "/v1"
+	api.cfg.LLMModel = "test-model"
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	snap := waitSnapshot(t, srv.URL)
+	file := firstFile(t, snap)
+	snapID, _ = snap["id"].(string)
+	fileID, _ = file["id"].(string)
+
+	res, err = http.Post(srv.URL+"/api/plan/generate", "application/json", strings.NewReader(`{"goal":"Rename a.txt to b.txt"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := readJSON(t, res)
+	if out["ok"] != true {
+		t.Fatalf("generate: %v", out)
+	}
+	item := reviewItem(t, out, 0)
+	if item["status"] != "Pending" || item["decision"] != "pending" {
+		t.Fatalf("generated approval must be pending: %v", item)
+	}
+	if blob, _ := json.Marshal(out); strings.Contains(string(blob), secret) {
+		t.Fatalf("generate response leaked key: %s", blob)
+	}
+	if gotAuth != "Bearer "+secret {
+		t.Fatalf("auth: %q", gotAuth)
+	}
+	if strings.Contains(logs.String(), secret) {
+		t.Fatalf("logs leaked key: %s", logs.String())
+	}
+
+	res, err = http.Get(srv.URL + "/api/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	still := readJSON(t, res)
+	if _, ok := still["review"]; ok {
+		t.Fatalf("generate must not persist: %v", still["review"])
+	}
+	res, err = http.Get(srv.URL + "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := readJSON(t, res)
+	if st["executionEnabled"] != false {
+		t.Fatalf("execution must stay off: %v", st)
+	}
+}
+
+func TestLLMErrorRedactsKey(t *testing.T) {
+	isolateConfig(t)
+	secret := "sk-test-secret-do-not-leak"
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	llm := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"invalid api key ` + secret + `"}}`))
+	}))
+	t.Cleanup(llm.Close)
+
+	var logs bytes.Buffer
+	api := newAPI(t, nil)
+	api.Log = slog.New(slog.NewJSONHandler(&logs, nil))
+	if err := config.SetLLMKey(secret); err != nil {
+		t.Fatal(err)
+	}
+	api.cfg.LLMBaseURL = llm.URL + "/v1"
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	_ = waitSnapshot(t, srv.URL)
+
+	res, err = http.Post(srv.URL+"/api/plan/generate", "application/json", strings.NewReader(`{"goal":"tidy"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readJSON(t, res)
+	if res.StatusCode == http.StatusOK {
+		t.Fatalf("expected llm failure: %v", body)
+	}
+	if blob, _ := json.Marshal(body); strings.Contains(string(blob), secret) {
+		t.Fatalf("error leaked key: %s", blob)
+	}
+	if strings.Contains(logs.String(), secret) {
+		t.Fatalf("logs leaked key: %s", logs.String())
 	}
 }
 

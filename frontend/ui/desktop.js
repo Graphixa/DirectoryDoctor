@@ -19,6 +19,7 @@ async function refreshNative(){
   }else{
     hydrateGraph({id:'',nodes:[]})
   }
+  try{applyLLM(await api('GET','/api/settings'))}catch(e){workspace.error=e.message}
 }
 function applyStatus(s){
   workspace.native=true
@@ -141,7 +142,8 @@ function workspacePanel(){
     (workspace.root?'<div class="row root">'+icon('folder')+'<span>'+esc(workspace.root)+'</span></div><p class="muted">'+workspace.nodeCount+' entries'+(workspace.errorCount?' · '+workspace.errorCount+' skipped':'')+'</p>':'<p class="muted">Select a folder to scan. DirectoryDoctor only reads names and metadata. Nothing is moved or deleted.</p>')+
     (scan.running?'<p class="muted">Scanning… '+scan.visited+' items</p>'+btn('Cancel scan','cancelScan()','plain'):btn('Select directory','pickDirectory()','green')+(workspace.lastDirectory||workspace.root?btn('Rescan','rescanLast()','plain'):''))+
     (workspace.error?'<p class="warn">'+esc(workspace.error)+'</p>':'')+
-    '</section><section class="panel pad"><h2>File operations</h2><p class="muted">Dry run is the only run mode. Live filesystem writes stay locked and cannot be turned on from this screen.</p>'+
+    '</section>'+llmPanel()+
+    '<section class="panel pad"><h2>File operations</h2><p class="muted">Dry run is the only run mode. Live filesystem writes stay locked and cannot be turned on from this screen.</p>'+
     (workspace.planId&&workspace.snapshotId?btn('Dry run','startDryRun()','green'):'<p class="muted">Import and approve a plan, then run a dry run from Review plan.</p>')+
     '</section><section class="panel pad"><h2>Safety</h2><p class="muted">Execution is locked. Dry run is the only run mode.</p><p class="muted">No files were changed. Dry-run steps cannot be rolled back because nothing moved.</p>'+
     btn('Download JSON','downloadReport()')+btn('Download text','downloadReportText()')+
@@ -174,6 +176,112 @@ async function startDryRun(){
   }catch(e){workspace.error=e.message;openBox('Dry run','<p class="warn">'+esc(e.message)+'</p>')}
 }
 async function cancelDryRun(){try{await api('POST','/api/dry-run/cancel')}catch(e){workspace.error=e.message}}
+function applyLLM(st){
+  if(!st)return
+  llm.provider=st.llmProvider||'openai'
+  llm.baseURL=st.llmBaseURL||''
+  llm.model=st.llmModel||'gpt-4o-mini'
+  llm.hasKey=!!st.hasKey
+  if(Array.isArray(st.providers)&&st.providers.length)llm.providers=st.providers
+}
+function llmProviderList(){
+  return (llm.providers&&llm.providers.length)?llm.providers:[
+    {id:'openai',name:'OpenAI',baseURL:'https://api.openai.com/v1'},
+    {id:'openrouter',name:'OpenRouter',baseURL:'https://openrouter.ai/api/v1'},
+    {id:'groq',name:'Groq',baseURL:'https://api.groq.com/openai/v1'},
+    {id:'compatible',name:'OpenAI-compatible'}
+  ]
+}
+function llmDefaultBase(id){
+  const p=llmProviderList().find(x=>x.id===id)
+  return (p&&p.baseURL)||''
+}
+const llmKeyMask='••••••••••••••••'
+function llmPanel(){
+  const custom=llm.provider==='compatible'
+  const def=llmDefaultBase(llm.provider)
+  const changing=!!(llm.hasKey&&llm.changing)
+  const locked=!!(llm.hasKey&&!changing)
+  const opts=llmProviderList().map(p=>'<option value="'+esc(p.id)+'"'+(llm.provider===p.id?' selected':'')+'>'+esc(p.name)+'</option>').join('')
+  const keyBtns=changing?btn('Save new key','saveLLM()','green')+btn('Cancel','cancelLLMKey()','plain'):btn(locked?'Change API key':'Save LLM settings',locked?'changeLLM()':'saveLLM()','green')+(locked?btn('Save LLM settings','saveLLM()'):'')
+  return '<section class="panel pad"><h2>LLM</h2><p class="muted">Optional. Choose a provider, save an API key, then pick a model from the list. The key is stored in this Windows account\'s credential store, not in config.json. Generated plans are untrusted and stay pending.</p>'+
+    '<label class="muted">Provider<select id="llmProvider" aria-label="LLM provider" onchange="syncLLMBase()">'+opts+'</select></label>'+
+    '<div id="llmBaseWrap"'+(custom?'':' hidden')+'><label class="muted">Base URL<input id="llmBaseURL" value="'+esc(llm.baseURL)+'" placeholder="https://api.openai.com/v1" aria-label="LLM base URL" spellcheck="false"></label></div>'+
+    '<p class="muted" id="llmBaseLock"'+(custom?' hidden':'')+'>'+esc(def)+'</p>'+
+    '<label class="muted">API key<input id="llmKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="'+(changing?'Paste new key':'API key')+'"'+(locked?' value="'+llmKeyMask+'" readonly disabled':'')+' aria-label="LLM API key"></label>'+
+    '<label class="muted">Model<select id="llmModel" aria-label="LLM model"'+(llm.hasKey?'':' disabled')+'><option value="'+esc(llm.model)+'" selected>'+esc(llm.model)+'</option></select></label>'+
+    '<p class="muted" id="llmModelsHint">'+(llm.hasKey?'Loading models…':'Save a key first to see available models.')+'</p>'+
+    '<div class="flex wrap">'+keyBtns+(llm.hasKey?btn('Remove key','clearLLM()','plain'):'')+'</div>'+
+    '<p class="muted" id="llmStatus">'+(llm.hasKey?'Key stored locally.':'No key saved.')+'</p></section>'
+}
+function changeLLM(){
+  llm.changing=true
+  if(typeof settings==='function'&&page===3)settings()
+  const el=$('llmKey');if(el)el.focus()
+}
+function cancelLLMKey(){
+  llm.changing=false
+  if(typeof settings==='function'&&page===3)settings()
+}
+function syncLLMBase(){
+  const p=$('llmProvider')&&$('llmProvider').value
+  const wrap=$('llmBaseWrap')
+  const lock=$('llmBaseLock')
+  if(wrap)wrap.hidden=p!=='compatible'
+  if(lock){lock.hidden=p==='compatible';lock.textContent=llmDefaultBase(p)}
+}
+async function saveLLM(){
+  const box=$('llmStatus')
+  try{
+    const provider=$('llmProvider').value
+    const body={llmProvider:provider,llmModel:$('llmModel').value}
+    if(provider==='compatible')body.llmBaseURL=$('llmBaseURL')?$('llmBaseURL').value:''
+    const el=$('llmKey')
+    const raw=el&&!el.disabled?el.value:''
+    const key=raw===llmKeyMask?'':raw.trim()
+    if(key)body.llmAPIKey=key
+    applyLLM(await api('POST','/api/settings',body))
+    llm.changing=false
+    llm.models=[]
+    if(typeof settings==='function'&&page===3)settings()
+    else if(box)box.textContent=llm.hasKey?'Key stored locally.':'No key saved.'
+  }catch(e){if(box)box.textContent=e.message}
+}
+async function clearLLM(){
+  const box=$('llmStatus')
+  try{
+    applyLLM(await api('POST','/api/settings',{clearKey:true}))
+    llm.changing=false
+    llm.models=[]
+    if(typeof settings==='function'&&page===3)settings()
+    else if(box)box.textContent='No key saved.'
+  }catch(e){if(box)box.textContent=e.message}
+}
+let modelsReq=0
+async function fillLLMModels(){
+  const sel=$('llmModel')
+  const hint=$('llmModelsHint')
+  if(!sel||!llm.hasKey)return
+  const n=++modelsReq
+  if(hint)hint.textContent='Loading models…'
+  try{
+    const j=await api('GET','/api/settings/models')
+    if(n!==modelsReq||!$('llmModel'))return
+    const ids=Array.isArray(j.models)?j.models:[]
+    llm.models=ids
+    const cur=llm.model||'gpt-4o-mini'
+    const extra=ids.includes(cur)?'':'<option value="'+esc(cur)+'" selected>'+esc(cur)+'</option>'
+    sel.innerHTML=extra+ids.map(id=>'<option value="'+esc(id)+'"'+(id===cur?' selected':'')+'>'+esc(id)+'</option>').join('')
+    sel.disabled=false
+    sel.size=Math.min(8,Math.max(1,sel.options.length))
+    if(hint)hint.textContent=ids.length?ids.length+' models available.':'No models returned. The saved model is still selected.'
+  }catch(e){
+    if(n!==modelsReq)return
+    if(hint)hint.textContent=e.message
+    const box=$('llmStatus')
+    if(box)box.textContent=e.message
+  }
+}
 function renderRun(s){
   if(!s)return ''
   const checks=(s.checks||[]).map(c=>'<div class="row">'+(c.severity==='error'?'<span class="bad">':'<span class="muted">')+esc(c.code||'')+'</span> '+esc(c.message||'')+(c.operationId?' · '+esc(c.operationId):'')+'</div>').join('')

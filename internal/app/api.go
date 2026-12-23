@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -34,6 +35,10 @@ type API struct {
 	run     runState
 	lastRun *executor.Summary
 	cancel  context.CancelFunc
+
+	// ponytail: in-memory GET /models cache; persist if a second window needs the catalog.
+	modelsCacheKey string
+	modelsCache    []string
 }
 
 type scanState struct {
@@ -115,12 +120,16 @@ func (a *API) Close() {
 func (a *API) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/status", a.getStatus)
+	mux.HandleFunc("GET /api/settings", a.getSettings)
+	mux.HandleFunc("POST /api/settings", a.postSettings)
+	mux.HandleFunc("GET /api/settings/models", a.getModels)
 	mux.HandleFunc("POST /api/directory", a.postDirectory)
 	mux.HandleFunc("POST /api/scan", a.postScan)
 	mux.HandleFunc("GET /api/scan", a.getScan)
 	mux.HandleFunc("POST /api/scan/cancel", a.postCancel)
 	mux.HandleFunc("GET /api/snapshot", a.getSnapshot)
 	mux.HandleFunc("POST /api/plan", a.postPlan)
+	mux.HandleFunc("POST /api/plan/generate", a.postGenerate)
 	mux.HandleFunc("GET /api/preflight", a.getPreflight)
 	mux.HandleFunc("POST /api/preflight", a.getPreflight)
 	mux.HandleFunc("GET /api/dry-run", a.getDryRun)
@@ -131,8 +140,207 @@ func (a *API) Handler() http.Handler {
 	return mux
 }
 
+type llmPublic struct {
+	LLMProvider string            `json:"llmProvider"`
+	LLMBaseURL  string            `json:"llmBaseURL"`
+	LLMModel    string            `json:"llmModel"`
+	HasKey      bool              `json:"hasKey"`
+	Providers   []llmProviderInfo `json:"providers"`
+}
+
+func publicLLM(cfg config.File) llmPublic {
+	provider := cfg.LLMProvider
+	if provider == "" {
+		provider = "openai"
+	}
+	model := cfg.LLMModel
+	if model == "" {
+		model = defaultLLMModel
+	}
+	return llmPublic{
+		LLMProvider: provider,
+		LLMBaseURL:  cfg.LLMBaseURL,
+		LLMModel:    model,
+		HasKey:      config.HasLLMKey(),
+		Providers:   llmProviders,
+	}
+}
+
 func (a *API) getStatus(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, a.status())
+}
+
+func (a *API) getSettings(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	cfg := a.cfg
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, publicLLM(cfg))
+}
+
+func (a *API) postSettings(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		LLMProvider string  `json:"llmProvider"`
+		LLMBaseURL  string  `json:"llmBaseURL"`
+		LLMModel    string  `json:"llmModel"`
+		LLMAPIKey   *string `json:"llmAPIKey"`
+		ClearKey    bool    `json:"clearKey"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&req); err != nil && err != io.EOF {
+		writeErr(w, http.StatusBadRequest, "invalid_json", "Request is not valid JSON.")
+		return
+	}
+	if req.LLMProvider != "" && !knownLLMProvider(req.LLMProvider) {
+		writeErr(w, http.StatusBadRequest, "invalid_provider", "Use openai, openrouter, groq, or compatible.")
+		return
+	}
+	if req.LLMProvider == "compatible" && strings.TrimSpace(req.LLMBaseURL) == "" {
+		writeErr(w, http.StatusBadRequest, "invalid_url", errNoLLMBase.Error())
+		return
+	}
+	if strings.TrimSpace(req.LLMBaseURL) != "" {
+		if _, err := chatURL(req.LLMBaseURL); err != nil {
+			writeErr(w, http.StatusBadRequest, "invalid_url", err.Error())
+			return
+		}
+	}
+	a.mu.Lock()
+	if req.LLMProvider != "" {
+		a.cfg.LLMProvider = req.LLMProvider
+		if req.LLMProvider != "compatible" {
+			a.cfg.LLMBaseURL = ""
+		} else {
+			a.cfg.LLMBaseURL = strings.TrimSpace(req.LLMBaseURL)
+		}
+	} else if req.LLMBaseURL != "" {
+		a.cfg.LLMBaseURL = strings.TrimSpace(req.LLMBaseURL)
+	}
+	if req.LLMModel != "" {
+		a.cfg.LLMModel = strings.TrimSpace(req.LLMModel)
+	}
+	a.modelsCacheKey = ""
+	a.modelsCache = nil
+	cfg := a.cfg
+	a.mu.Unlock()
+	if req.ClearKey {
+		if err := config.ClearLLMKey(); err != nil {
+			a.Log.Error("llm key clear failed", "err", err)
+			writeErr(w, http.StatusInternalServerError, "persist_failed", "Could not remove the API key.")
+			return
+		}
+	} else if req.LLMAPIKey != nil {
+		key := strings.TrimSpace(*req.LLMAPIKey)
+		if key != "" && !dummyLLMKey(key) {
+			if err := config.SetLLMKey(key); err != nil {
+				a.Log.Error("llm key store failed", "err", err)
+				writeErr(w, http.StatusInternalServerError, "persist_failed", "Could not store the API key.")
+				return
+			}
+		}
+	}
+	if err := config.Save(cfg); err != nil {
+		a.Log.Error("config save failed", "err", err)
+		writeErr(w, http.StatusInternalServerError, "persist_failed", "Could not save settings.")
+		return
+	}
+	writeJSON(w, http.StatusOK, publicLLM(cfg))
+}
+
+func (a *API) getModels(w http.ResponseWriter, r *http.Request) {
+	a.mu.Lock()
+	cfg := a.cfg
+	cacheKey := cfg.LLMProvider + "\n" + strings.TrimSpace(cfg.LLMBaseURL)
+	if a.modelsCache != nil && a.modelsCacheKey == cacheKey {
+		ids := append([]string(nil), a.modelsCache...)
+		model := publicLLM(cfg).LLMModel
+		a.mu.Unlock()
+		writeJSON(w, http.StatusOK, map[string]any{"models": ids, "llmModel": model})
+		return
+	}
+	a.mu.Unlock()
+
+	key, err := config.LLMKey()
+	if err != nil {
+		a.Log.Error("llm key read failed", "err", err)
+		writeErr(w, http.StatusInternalServerError, "persist_failed", "Could not read the stored API key.")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), modelsTimeout)
+	defer cancel()
+	ids, err := listLLMModels(ctx, cfg, key)
+	if err != nil {
+		msg := redact(err.Error(), key)
+		switch {
+		case errors.Is(err, errNoLLMKey):
+			writeErr(w, http.StatusBadRequest, "no_key", msg)
+		case errors.Is(err, errNoLLMBase):
+			writeErr(w, http.StatusBadRequest, "invalid_url", msg)
+		default:
+			writeErr(w, http.StatusBadGateway, "llm_failed", msg)
+		}
+		return
+	}
+	a.mu.Lock()
+	a.modelsCacheKey = cacheKey
+	a.modelsCache = ids
+	model := publicLLM(a.cfg).LLMModel
+	a.mu.Unlock()
+	writeJSON(w, http.StatusOK, map[string]any{"models": ids, "llmModel": model})
+}
+
+func (a *API) postGenerate(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Goal string `json:"goal"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil && err != io.EOF {
+		writeErr(w, http.StatusBadRequest, "invalid_json", "Request is not valid JSON.")
+		return
+	}
+	a.mu.Lock()
+	snap := a.snap
+	cfg := a.cfg
+	a.mu.Unlock()
+	if snap == nil {
+		writeErr(w, http.StatusNotFound, "no_snapshot", "Scan a directory first.")
+		return
+	}
+	key, err := config.LLMKey()
+	if err != nil {
+		a.Log.Error("llm key read failed", "err", err)
+		writeErr(w, http.StatusInternalServerError, "persist_failed", "Could not read the stored API key.")
+		return
+	}
+	if key == "" {
+		writeErr(w, http.StatusBadRequest, "no_key", "Save an API key in Settings first.")
+		return
+	}
+	a.Log.Info("llm generate started", "snapshot", snap.ID, "nodes", len(snap.Nodes), "model", cfg.LLMModel, "provider", cfg.LLMProvider)
+	ctx, cancel := context.WithTimeout(r.Context(), llmTimeout)
+	defer cancel()
+	raw, err := askLLM(ctx, cfg, key, req.Goal, snap)
+	if err != nil {
+		a.Log.Error("llm generate failed", "snapshot", snap.ID, "err", redact(err.Error(), key))
+		writeErr(w, http.StatusBadGateway, "llm_failed", redact(err.Error(), key))
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.snap == nil || a.snap.ID != snap.ID {
+		writeErr(w, http.StatusConflict, "snapshot_changed", "The snapshot changed during generation. Scan again.")
+		return
+	}
+	plan, _, findings := planner.Import(a.snap.Planner(), raw)
+	if fatal := planner.ImportErrors(findings); len(fatal) > 0 {
+		writePlanErr(w, fatal)
+		return
+	}
+	rev := storage.Review{PlanID: plan.ID, Imported: true, Items: reviewItems(a.snap, plan, findings)}
+	writeJSON(w, http.StatusOK, struct {
+		storage.Review
+		OK       bool              `json:"ok"`
+		Findings []planner.Finding `json:"findings,omitempty"`
+		Proposed []proposedNode    `json:"proposed,omitempty"`
+		Plan     planner.Plan      `json:"plan"`
+	}{Review: rev, OK: true, Findings: findings, Proposed: projectProposed(a.snap, &rev), Plan: plan})
 }
 
 func (a *API) status() status {

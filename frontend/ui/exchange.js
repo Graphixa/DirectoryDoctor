@@ -25,6 +25,7 @@ function exportPayload(){
  return{format:'DirectoryDoctor snapshot',schemaVersion:'0.1',snapshotId,snapshot:{schemaVersion:'0.1',id:snapshotId,root:workspace.native?(workspace.root||'FolderA'):'demo',created:workspace.created||'2026-12-01T00:00:00Z',provider:workspace.native?'local':'demo',nodes},permittedOperations:schema.properties.operations.items.properties.action.enum,planSchema:schema,instructions:guide,examplePlan:example}
 }
 let draft='',candidate=null,imported=false
+const llm={provider:'openai',baseURL:'',model:'gpt-4o-mini',hasKey:false,providers:[],models:[]}
 function download(kind){
  const [name,value]=[['directory-tree.json',exportPayload()],['plan.schema.json',schema],['example.plan.json',example]][kind]
  const link=document.createElement('a')
@@ -50,8 +51,27 @@ function settings(){
  '<div class="exchange">'+extra+'<section class="panel pad"><h2>Export directory tree</h2><p class="muted">'+(workspace.native?'Download the scanned tree with node IDs, LLM instructions, the plan schema and an example. Proposed changes are excluded.':'Download the current demo tree with node IDs, LLM instructions, the plan schema and an example. Proposed changes are excluded.')+'</p><div class="row root">'+icon('tree')+(workspace.native?(workspace.root?esc(workspace.root):'No folder scanned'):'3 shared drives')+' · '+nodes.length+' entries</div><p class="muted">Names and paths can be sensitive. Check them before sharing. File contents are excluded.</p>'+
  btn('Download directory tree','download(0)','green')+
  '<details><summary>Preview directory tree</summary><pre id="treeJson"></pre></details><h3>Ask any LLM</h3><p class="muted">Attach directory-tree.json and describe your goal. For example, “Move Letters into Inbox. Follow the embedded instructions and return a plan.json file.”</p><details><summary>Instructions for the model</summary><p class="muted">'+esc(guide)+'</p></details><div class="flex wrap">'+btn('Download schema','download(1)')+btn('Example plan','download(2)')+(data.some(d=>d.note)?btn('Download requested changes','downloadNotes()'):'')+'</div></section>'+
- '<section class="panel pad"><h2>Import change plan</h2><p class="muted">Choose a JSON file or paste a plan. '+(workspace.native?'The desktop app validates the plan against this snapshot.':'Validation runs in this browser.')+' No files are changed.</p><input type="file" aria-label="Choose plan JSON" accept=".json,.ddplan,application/json" onchange="readPlan(this)"><textarea id="json" rows="9" placeholder="Paste your plan JSON here" aria-label="Plan JSON" spellcheck="false" oninput="setDraft(this.value)"></textarea><div class="flex wrap">'+btn('Validate plan','validatePlan()','green')+(workspace.native?'':btn('Try example','setDraft(pretty(example));validatePlan()','plain'))+'</div><div id="result" role="status"></div></section></div>'
+ '<section class="panel pad"><h2>Import change plan</h2><p class="muted">Choose a JSON file or paste a plan. '+(workspace.native?'The desktop app validates the plan against this snapshot.':'Validation runs in this browser.')+' No files are changed.</p>'+llmAsk()+
+ '<input type="file" aria-label="Choose plan JSON" accept=".json,.ddplan,application/json" onchange="readPlan(this)"><textarea id="json" rows="9" placeholder="Paste your plan JSON here" aria-label="Plan JSON" spellcheck="false" oninput="setDraft(this.value)"></textarea><div class="flex wrap">'+btn('Validate plan','validatePlan()','green')+(workspace.native?'':btn('Try example','setDraft(pretty(example));validatePlan()','plain'))+'</div><div id="result" role="status"></div></section></div>'
  $('treeJson').textContent=pretty(exportPayload());$('json').value=draft;candidate=null
+ if(workspace.native&&typeof fillLLMModels==='function')fillLLMModels()
+}
+function llmAsk(){
+ if(!workspace.native)return ''
+ if(!llm.hasKey)return '<h3>Ask a saved LLM</h3><p class="muted">Optional. Save an OpenAI or compatible API key in LLM settings. Scan, import and dry-run work without one.</p>'
+ return '<h3>Ask a saved LLM</h3><p class="muted">Uses the scanned snapshot, not the whole disk. Generated operations stay pending.</p><input id="llmGoal" placeholder="e.g. Group HR letters together" aria-label="Planning goal" maxlength="4000"><div class="flex wrap">'+btn('Generate plan','generatePlan()','green')+'</div>'
+}
+let generating=false
+async function generatePlan(){
+ if(generating||!workspace.native)return
+ const box=$('result');if(!box)return
+ generating=true;candidate=null;box.textContent='Asking the model…'
+ try{
+  const j=await api('POST','/api/plan/generate',{goal:($('llmGoal')&&$('llmGoal').value)||''})
+  if(j.plan){draft=pretty(j.plan);if($('json'))$('json').value=draft}
+  candidate=j.items||[];showValid(candidate)
+ }catch(e){box.textContent=e.message}
+ finally{generating=false}
 }
 let readId=0
 function setDraft(s){readId++;draft=s;candidate=null;$('json').value=s;$('result').textContent=''}

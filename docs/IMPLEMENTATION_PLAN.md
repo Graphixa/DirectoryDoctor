@@ -81,6 +81,7 @@ Wails v3 requires **Go 1.26+**. The repo was on Go 1.23; the local launcher is G
 - [x] `docs/snapshot.schema.json` (v0.1)
 - [x] `docs/LLM_INSTRUCTIONS.md` and `docs/examples/*`
 - [x] Go-side import validation; `.ddplan` later (accept list only)
+- [x] Optional in-app LLM: provider/model in `config.json`; API key in Windows Credential Manager (current user); `GET /api/settings/models` lists models; `POST /api/plan/generate` imports via untrusted `Import()` and stays pending
 
 ### Phase 9 — Execution
 
@@ -95,9 +96,9 @@ Wails v3 requires **Go 1.26+**. The repo was on Go 1.23; the local launcher is G
 
 ```text
 main.go                 Wails window, dialogs, log file, /api multiplexer
-internal/config         JSON preferences + SQLite path
+internal/config         JSON preferences + SQLite path; LLM key in Windows Credential Manager
 internal/scanner        Read-only walk + immutable snapshot
-internal/app            HTTP API, scan lifecycle, session resume, activity/report
+internal/app            HTTP API, scan lifecycle, session resume, activity/report, optional LLM generate
 internal/storage        SQLite (modernc): migrate, snapshot, plan, resume
 internal/planner        Preview, revise, exclude, virtual proposed tree (no executor)
 internal/executor       Preflight + dry-run journal (Lstat only; no live writes)
@@ -110,6 +111,7 @@ Provider interface is deferred until a second backend exists. Local disk is the 
 
 - Scanning, planning and review do not mutate the filesystem.
 - Execution enabled = false. Dry-run is the only run mode the app exposes.
-- Imported `decision` values are ignored (existing `parsePlan`).
+- Imported `decision` values are ignored (existing `parsePlan`). LLM output is the same untrusted import; generated ops stay pending.
+- The LLM API key is stored in the Windows user credential store, not plaintext `config.json`. Same-user malware can still steal it from the process. It is never logged or returned by `/api`.
 - Real names/notes go through `esc()` before HTML interpolation. Full DOM-node rendering stays a later pass.
 - Tests use synthetic temp directories only.

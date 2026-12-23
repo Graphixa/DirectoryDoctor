@@ -34,7 +34,7 @@ go build -o bin/DirectoryDoctor.exe .
 
 Select a folder in Settings. The scan is read-only: names, sizes and timestamps only. Export the tree, import a plan, then review. Dry run records what would happen. Live execution stays locked.
 
-Logs and preferences live in `%AppData%\DirectoryDoctor`.
+Logs and preferences live in `%AppData%\DirectoryDoctor`. The LLM API key is stored in the Windows user credential store, not in plaintext `config.json`; software running as the same user can still read it from the process.
 
 ## Tests
 
