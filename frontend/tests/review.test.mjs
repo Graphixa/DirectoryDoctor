@@ -403,7 +403,7 @@ test('one click sends the shared brief and opens pending review after a settings
  assert.equal(run('calls.length'),1)
  assert.equal(run('calls[0].goal'),run('buildPacket().goal'))
  assert.match(run('calls[0].goal'),/Organise the scanned directory/)
- assert.ok(readFileSync(new URL('../../internal/app/llm.go',import.meta.url),'utf8').includes(run('defaultBrief')))
+ assert.ok(readFileSync(new URL('../../internal/app/llm.go',import.meta.url),'utf8').includes(run('strategies.Conservative')))
  run('finish()')
  await new Promise(resolve=>setTimeout(resolve,0))
  assert.equal(run('step'),3)
@@ -518,4 +518,51 @@ test('failed rescan retains the review and draft',async()=>{
  await run('pollScan()')
  assert.equal(run('data[0].note'),'Retain')
  assert.equal(run('draft'),'Keep')
+})
+
+test('planning strategy, context and controls update the exact exported brief',()=>{
+ const {document,run,click}=launch()
+ click('Continue →')
+ const change=(id,value)=>{
+  const el=document.getElementById(id)
+  if(el.type==='checkbox')el.checked=value
+  else el.value=value
+  el.dispatchEvent(new document.defaultView.Event(el.tagName==='TEXTAREA'?'input':'change'))
+ }
+ const brief=()=>document.getElementById('brief').textContent
+ assert.match(brief(),/obvious misfiling/)
+ change('intensity','Balanced')
+ assert.match(brief(),/Compare related branches/)
+ change('intensity','Comprehensive')
+ assert.match(brief(),/whole visible tree/)
+ change('intensity','Custom')
+ assert.equal(document.getElementById('strategyField').hidden,false)
+ assert.throws(()=>run('buildPacket()'),/custom instructions/)
+ change('strategy','Only organise loose invoices.')
+ change('depth','4');change('merges',false);change('goal','Protect Payroll')
+ assert.match(brief(),/4 folder levels/)
+ assert.match(brief(),/Do not propose — folder merges/)
+ assert.match(brief(),/Protect Payroll/)
+ assert.match(brief(),/Only organise loose invoices/)
+ assert.equal(brief(),run('buildPacket().goal'))
+ change('intensity','Conservative')
+ assert.doesNotMatch(brief(),/invoices/)
+ change('intensity','Custom')
+ assert.match(brief(),/invoices/)
+ const skill=readFileSync(new URL('../../docs/PLANNING_SKILL.md',import.meta.url),'utf8')
+ assert.equal(run('planningSkill'),skill)
+ for(const format of ['md','json','zip']){
+  const text=run("planPrefs.format='"+format+"';buildPacket().text")
+  assert.ok(text.includes('Only organise loose invoices'))
+  assert.ok(text.includes('DirectoryDoctor planning method'))
+ }
+})
+
+test('blank custom strategy stops a paid call while preserving manual import',async()=>{
+ const {run,click}=launch()
+ run("workspace.native=true;llm.hasKey=true;window.calls=0;window.fetch=async()=>{calls++};planPrefs.intensity='Custom';chooseMethod('ai')")
+ await run('generatePlan()')
+ assert.equal(run('calls'),0)
+ run("chooseMethod('import')")
+ assert.ok(run("!!document.getElementById('json')"))
 })

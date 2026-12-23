@@ -1051,7 +1051,7 @@ func TestPackageGenerationAndProviderBinding(t *testing.T) {
 	api := newAPI(t, nil)
 	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		raw, _ := io.ReadAll(r.Body)
-		for _, term := range []string{"schemaVersion", "dependsOn", "destinationParentId", "0.2", "File-f1", defaultPlanningBrief} {
+		for _, term := range []string{"schemaVersion", "dependsOn", "destinationParentId", "0.2", "File-f1", "DirectoryDoctor planning method", defaultPlanningBrief} {
 			if !strings.Contains(string(raw), term) {
 				t.Errorf("missing %s", term)
 			}

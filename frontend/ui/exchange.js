@@ -43,6 +43,7 @@ function demoSettingsExtra(){
 }
 function settings(){
  $('app').innerHTML='<div class="flow"><h1>Settings</h1><p class="muted">Saved preferences for future plans</p><div class="exchange"><div class="settingsStack">'+(workspace.native?llmPanel():'')+defaultsPanel()+'</div><div class="settingsStack">'+generalPanel()+(workspace.native?workspacePanel():demoSettingsExtra())+btn('Return to Plan','page=4;draw()','green')+'</div></div></div>'
+ refreshBrief(settingsDraft)
  if(workspace.native&&typeof fillLLMModels==='function')fillLLMModels()
 }
 function importPanel(){return  '<section class="panel pad"><h2>Import change plan</h2><p class="muted">Choose a JSON file or paste a plan. '+(workspace.native?'The desktop app validates the plan against this snapshot.':'Validation runs in this browser.')+' No files are changed.</p>'+

@@ -149,3 +149,7 @@ Provider interface is deferred until a second backend exists. Local disk is the 
 - [x] Default Plan navigation, scan history, Quick plan, planning defaults and portable profiles.
 - [x] Connected AI, external assistant and JSON import feed local validation. Preserve review state across navigation. Keep writes disabled.
 - [x] Test preview state, planning rules, profiles and Quick plan with synthetic data. Native Windows testing remains outstanding.
+
+### Planning method and live brief
+- [x] Use the same background method in connected AI and exported packages. Test the browser copy against PLANNING_SKILL.md.
+- [x] Render the exact goal for the current style, rules, context and visibility. Custom requires an explicit strategy for AI planning. Manual import remains available.

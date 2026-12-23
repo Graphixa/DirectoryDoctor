@@ -13,3 +13,11 @@ For a smoke test use a disposable directory with two files. Ask for a new folder
 ### One-click smoke test
 
 Scan a disposable folder with inconsistently named files. Save a provider, key and model. Leave Extra context blank. Generate plan sends the built-in brief immediately and requests up to 20 changes. Check the inline status, then the pending review. Repeat with extra context and verify that the existing review stays intact until explicitly replaced. For large trees try Folders only. Direct generation accepts up to 1 MiB of visible node metadata before compaction. Above 120 KiB, nodeColumns describes compact rows of ID, parent ID, kind and name. One request includes every visible node. The export estimate measures a different payload. Model context and rate limits still apply.
+
+## How styles work
+
+[Planning method](PLANNING_SKILL.md) supplies the common reasoning and safety guidance. The desktop provider receives it in the system message. Browser packages include it in their instructions. Keep the browser constant in planning.js in sync with the Markdown. A regression test compares them.
+
+Conservative favours local corrections. Balanced compares related branches. Comprehensive considers structural changes. Custom replaces that strategy with the user's instructions. Extra context supplements any strategy. The live brief is the goal sent to the provider. Planning preferences guide proposals and are separate from structural validation and human approval.
+
+For example, select Custom and enter “Only reorganise blank templates under Management/HR. Keep signed agreements in place. Group templates by hiring stage.” Save a profile to reuse the strategy. Check sensitive details before sharing profiles or packages.
