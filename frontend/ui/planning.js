@@ -25,7 +25,7 @@ function planningBrief(p){
  const list=enabled=>actions.filter(([key])=>p[key]===enabled).map(([,label])=>label).join(', ')
  return [
   p.intensity+' — '+(approach||'Enter your own planning instructions to use this style.'),
-  'Organise the scanned directory by purpose. Prefer at most '+p.depth+' folder level'+(p.depth==='1'?'':'s')+' below the root where practical. '+(p.naming==='Preserve existing style'?'Preserve existing naming conventions.':'Use '+p.naming+' for new and changed names.')+(p.preserve?' Keep existing folder names where practical.':''),
+  'Organise the scanned '+((workspace.roots||[]).length>1?'directories':'directory')+' by purpose. Prefer at most '+p.depth+' folder level'+(p.depth==='1'?'':'s')+' below the root where practical. '+(p.naming==='Preserve existing style'?'Preserve existing naming conventions.':'Use '+p.naming+' for new and changed names.')+(p.preserve?' Keep existing folder names where practical.':'')+((workspace.roots||[]).length>1?' Selected directories are top-level. Move items between them when that is their proper home. Leave those directory roots in place unless the brief asks otherwise.':''),
   list(true)&&'Consider where justified — '+list(true)+'.',
   list(false)&&'Do not propose — '+list(false)+'.',
   'Visibility — '+p.files+(p.hidden?', including hidden entries.':', excluding hidden entries.')+(p.exclude.trim()?' Some branches are withheld.':''),

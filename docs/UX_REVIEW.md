@@ -29,7 +29,7 @@ Label the directly affected item once on each side. Descendants inherit colour a
 
 ## Settings and plan exchange
 
-Plan opens by default. Select a directory or recent scan, set preferences, choose a generation method and validate. Quick plan sends the current filtered metadata and planning instructions to the saved provider immediately. Charges may apply. Estimates use roughly four characters per token and indicative standard input prices for three recognised OpenAI models. They exclude output and reasoning.
+Plan opens by default. Select one or more directories or a recent scan, set preferences, choose a generation method and validate. Quick plan sends the current filtered metadata and planning instructions to the saved provider immediately. Charges may apply. Estimates use roughly four characters per token and indicative standard input prices for three recognised OpenAI models. They exclude output and reasoning.
 
 Connected AI and external packages share planning guidance. The external path supports copying text, Markdown, JSON and ZIP. Paste or import the returned plan against the same snapshot. The demo uses a fixed sample and offers Try example. Resolve conflicting targets locally. The Validate page summarises actions before replacing a review. Review decisions always start pending.
 

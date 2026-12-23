@@ -45,6 +45,7 @@ Wails v3 requires **Go 1.26+**. `go.mod` is bumped and `GOTOOLCHAIN=auto` downlo
 ### Phase 2 — Directory scanning and snapshots
 
 - [x] Native folder picker
+- [x] Scan more than one directory as sibling roots so plans can move items between them
 - [x] Read-only recursive scan (local, UNC, mapped, cloud-mounted as files)
 - [x] Metadata: id, parent, name, relative path, kind, size, mtime, attrs, revision, errors
 - [x] Progress, cancel, depth/exclude options

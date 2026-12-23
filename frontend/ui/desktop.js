@@ -24,6 +24,7 @@ async function refreshNative(){
 function applyStatus(s){
   workspace.native=true
   workspace.root=s.root||''
+  workspace.roots=s.roots||[]
   workspace.displayPrefix=s.displayPrefix||''
   workspace.name=s.name||''
   workspace.nodeCount=s.nodeCount||0
@@ -43,24 +44,48 @@ async function api(method,path,body){
   if(!r.ok)throw Object.assign(Error(j&&j.error&&j.error.message||text||r.statusText),{findings:j?.findings,repairPlan:j?.repairPlan})
   return j
 }
+let scanPick=null
+function scanPaths(){
+  if(scanPick)return scanPick
+  if(workspace.roots&&workspace.roots.length)return workspace.roots.map(r=>r.path)
+  if(workspace.root)return [workspace.root]
+  return []
+}
+function sameScan(a,b){
+  const norm=xs=>xs.map(p=>p.replaceAll('/','\\').replace(/\\+$/,'').toLowerCase()).sort().join('\n')
+  return norm(a)===norm(b)
+}
 async function pickDirectory(){
   try{
     const r=await api('POST','/api/directory')
-    if(r.cancelled||!r.path)return
-    await startScan(r.path)
+    const paths=r.paths||(r.path?[r.path]:[])
+    if(r.cancelled||!paths.length)return
+    const picked=scanPaths()
+    scanPick=[...picked]
+    for(const path of paths){
+      if(!scanPick.some(p=>p.toLowerCase()===path.toLowerCase()))scanPick.push(path)
+    }
+    if(!snapshotId)await startScan(scanPick)
+    else draw()
   }catch(e){workspace.error=e.message;draw()}
 }
+async function addDirectory(){return pickDirectory()}
+function dropDirectory(i){
+  scanPick=scanPaths().filter((_,n)=>n!==i)
+  draw()
+}
 async function rescanLast(){
-  const path=workspace.lastDirectory||workspace.root
-  if(!path)return pickDirectory()
-  await startScan(path)
+  const paths=scanPaths()
+  if(!paths.length)return pickDirectory()
+  await startScan(paths)
 }
 async function startScan(path){
-  if(generating||workspace.scan?.running)return
+  const paths=Array.isArray(path)?path:path?[path]:scanPaths()
+  if(generating||workspace.scan?.running||!paths.length)return
   if((data.length||proposal||draft||repair)&&!window.confirm('A new scan replaces the current snapshot, draft and review. Continue?'))return
   workspace.error=''
   try{
-    await api('POST','/api/scan',{path})
+    await api('POST','/api/scan',{paths})
     await pollScan()
   }catch(e){workspace.error=e.message;draw()}
 }
@@ -72,10 +97,11 @@ async function pollScan(){
     if(!s.scan||!s.scan.running){
       if(s.snapshotId&&!s.scan?.error&&s.snapshotId!==snapshotId){
         hydrateGraph(await api('GET','/api/snapshot'))
-        rememberDirectory(workspace.root)
+        scanPick=(workspace.roots||[]).map(r=>r.path)
+        for(const p of scanPick)rememberDirectory(p)
         data=[];idx=0;done=false;filter='All';q=''
         imported=false
-        logs.unshift('Scanned '+esc(s.root)+' · '+s.nodeCount+' entries')
+        logs.unshift('Scanned '+esc(workspace.name||s.root)+' · '+s.nodeCount+' entries')
       }
       draw()
       return
@@ -142,9 +168,15 @@ async function loadActivity(){
 function scanPanel(){
   if(!workspace.native)return ''
   const scan=workspace.scan||{}
-  return '<section class="panel pad"><h2>Select directory</h2>'+
-    (workspace.root?'<div class="row root">'+icon('folder')+'<span>'+esc(workspace.root)+'</span></div><p class="muted">'+workspace.nodeCount+' entries'+(workspace.errorCount?' · '+workspace.errorCount+' skipped':'')+'</p>':'<p class="muted">Select a folder to scan. DirectoryDoctor only reads names and metadata. Nothing is moved or deleted.</p>')+
-    (scan.running?'<p class="muted">Scanning… '+scan.visited+' items</p>'+btn('Cancel scan','cancelScan()','plain'):btn('Select directory','pickDirectory()','green')+(workspace.lastDirectory||workspace.root?btn('Rescan','rescanLast()','plain'):''))+
+  const picked=scanPaths()
+  const scanned=(workspace.roots&&workspace.roots.length)?workspace.roots.map(r=>r.path):(workspace.root?[workspace.root]:[])
+  const dirty=picked.length&&!sameScan(picked,scanned)
+  const list=picked.map((p,i)=>'<div class="row root">'+icon('folder')+'<span>'+esc(p)+'</span>'+(scan.running?'':btn('Remove','dropDirectory('+i+')','plain push'))+'</div>').join('')
+  return '<section class="panel pad"><h2>Select directories</h2>'+
+    '<p class="muted">Ctrl+click to choose more than one folder. A plan can then move items between them.</p>'+
+    (list||'<p class="muted">Select folders to scan. DirectoryDoctor only reads names and metadata. Nothing is moved or deleted.</p>')+
+    (workspace.root&&!dirty?'<p class="muted">'+workspace.nodeCount+' entries'+(workspace.errorCount?' · '+workspace.errorCount+' skipped':'')+'</p>':'')+
+    (scan.running?'<p class="muted">Scanning… '+scan.visited+' items</p>'+btn('Cancel scan','cancelScan()','plain'):btn(picked.length?'Add directory':'Select directory','pickDirectory()',picked.length?'plain':'green')+(dirty||(!workspace.root&&picked.length)?btn('Scan','startScan()','green'):'')+(!dirty&&(workspace.lastDirectory||workspace.root)?btn('Rescan','rescanLast()','plain'):''))+
     (workspace.error?'<p class="warn">'+esc(workspace.error)+'</p>':'')+
     '</section>'
 }
@@ -299,8 +331,7 @@ function renderRun(s){
 function checkNative(d,value){
   const raw=value.trim()
   if(!workspace.root)return 'Scan a folder first.'
-  const prefix=workspace.displayPrefix||workspace.root
-  const rel=relativeFromDisplay(raw,prefix,workspace.root,workspace.name)
+  const rel=relativeFromScan(raw)
   if(rel==null)return 'Stay inside the scanned folder.'
   const parts=rel.split('/')
   if(!parts.length||parts.some(p=>!p||p.trim()!==p||/[. ]$|[<>:"|?*\x00-\x1f]/.test(p)||/^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(p)))return 'Check the names and separators in this path.'
@@ -314,6 +345,24 @@ function checkNative(d,value){
   if(d.action==='move_selection')return 'Edit a selection by revising the plan and importing it again.'
   if(data.some(x=>x!==d&&!(x.type==='New'&&lower.startsWith(x.to.toLowerCase()+'/'))&&(overlap(x.to)||overlap(x.from))))return 'This location conflicts with an existing folder or another change.'
   return {to}
+}
+function relativeFromScan(raw){
+  const roots=workspace.roots||[]
+  if(roots.length>1){
+    const norm=p=>p.replaceAll('/','\\').replace(/\\+$/,'')
+    const full=norm(raw)
+    let best=null
+    for(const r of roots){
+      const base=norm(r.path)
+      if(full.toLowerCase()!==base.toLowerCase()&&!full.toLowerCase().startsWith(base.toLowerCase()+'\\'))continue
+      const rest=full.slice(base.length).replace(/^[\\]+/,'').replaceAll('\\','/')
+      const rel=r.name+(rest?'/'+rest:'')
+      if(!best||base.length>best.len)best={rel,len:base.length}
+    }
+    return best?best.rel:null
+  }
+  const prefix=workspace.displayPrefix||workspace.root
+  return relativeFromDisplay(raw,prefix,workspace.root,workspace.name)
 }
 function relativeFromDisplay(raw,prefix,root,name){
   const norm=p=>p.replaceAll('/','\\').replace(/\\+$/,'')

@@ -140,6 +140,40 @@ test('browser demo still boots without a desktop bridge',()=>{
   assert.equal(run('relativeFromDisplay("C:\\\\Nope","D:\\\\Work","D:\\\\Work\\\\HR","HR")'),null)
 })
 
+test('native display paths cover more than one scanned directory',()=>{
+  const {run}=launch()
+  run(`
+    workspace.native=true
+    workspace.root='C:\\\\Users\\\\Josh\\\\Downloads'
+    workspace.roots=[
+      {name:'Downloads',path:'C:\\\\Users\\\\Josh\\\\Downloads'},
+      {name:'Documents',path:'C:\\\\Users\\\\Josh\\\\Documents'}
+    ]
+  `)
+  assert.equal(run('winNative("Downloads/photo.jpg")'),'C:\\Users\\Josh\\Downloads\\photo.jpg')
+  assert.equal(run('winNative("Documents/notes.txt")'),'C:\\Users\\Josh\\Documents\\notes.txt')
+  assert.equal(run('relativeFromScan("C:\\\\Users\\\\Josh\\\\Documents\\\\Inbox\\\\a.txt")'),'Documents/Inbox/a.txt')
+  assert.equal(run('relativeFromScan("D:\\\\Other\\\\a.txt")'),null)
+})
+
+test('native review labels more than one scanned directory',()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=true
+    workspace.root='C:\\\\Users\\\\Josh\\\\Downloads'
+    workspace.roots=[
+      {name:'Downloads',path:'C:\\\\Users\\\\Josh\\\\Downloads'},
+      {name:'Documents',path:'C:\\\\Users\\\\Josh\\\\Documents'},
+      {name:'Desktop',path:'C:\\\\Users\\\\Josh\\\\Desktop'}
+    ]
+    data=[{type:'Rename',from:'Downloads/a.txt',to:'Downloads/b.txt',files:[],block:false,i:0,id:'op1',status:'Pending',note:'',why:''}]
+    imported=true
+    page=0
+    draw()
+  `)
+  assert.match(document.querySelector('#app small').textContent,/3 folders/)
+})
+
 test('schema matches repository and import cannot authorise a change',()=>{
   const {run,click}=launch()
   const schema=JSON.parse(readFileSync(new URL('../../docs/plan.schema.json',import.meta.url)))
@@ -550,7 +584,7 @@ test('planning strategy, context and controls update the exact exported brief',(
  change('intensity','Custom')
  assert.match(brief(),/invoices/)
  const skill=readFileSync(new URL('../../docs/PLANNING_SKILL.md',import.meta.url),'utf8')
- assert.equal(run('planningSkill'),skill)
+ assert.equal(run('planningSkill'),skill.replaceAll('\r\n','\n'))
  for(const format of ['md','json','zip']){
   const text=run("planPrefs.format='"+format+"';buildPacket().text")
   assert.ok(text.includes('Only organise loose invoices'))

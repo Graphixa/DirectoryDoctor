@@ -32,7 +32,7 @@ Production:
 go build -o bin/DirectoryDoctor.exe .
 ```
 
-Select a folder in Plan. The scan is read-only: names, sizes and timestamps only. Export the tree, import a plan, then review. Dry run records what would happen. Live execution stays locked.
+Select one or more folders in Plan. Ctrl+click in the folder window to include several directories. The scan is read-only: names, sizes and timestamps only. Export the tree, import a plan, then review. Dry run records what would happen. Live execution stays locked.
 
 Logs and preferences live in `%AppData%\DirectoryDoctor`. The LLM API key is stored in the Windows user credential store, not in plaintext `config.json`; software running as the same user can still read it from the process.
 
@@ -61,7 +61,7 @@ GPL-3.0. See [LICENSE](LICENSE).
 
 ## Plan with AI
 
-1. Open Plan and select a directory. Use Quick plan to send the current preferences immediately, or continue to Preferences.
+1. Open Plan and select one or more directories. Use Quick plan to send the current preferences immediately, or continue to Preferences.
 2. Keep the built-in brief or add optional context, select a style and review the preview. Folder names and your goal can still identify people even with masked filenames. Exclusions limit disclosure. Moving a parent can still affect excluded descendants.
 3. Copy or download Markdown, JSON or ZIP for an external assistant. Ask for the final plan as JSON and import it into the same snapshot. Consultative mode allows questions first.
 4. Alternatively, save an OpenAI-compatible provider, key and model in desktop Settings. Click Generate plan to send one request immediately. Validate summarises the proposal. Open it explicitly to replace an existing review and notes. This sends selected metadata and instructions to that provider and may incur charges. Direct generation asks for a final plan in one call.

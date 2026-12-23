@@ -15,9 +15,18 @@ const seed=[
 ['Move','Management/HR/Pay Guides','Management/HR/Remuneration/Pay Guides','Keep pay guides with remuneration tools.','Pay Scale.pdf'],
 ['Rename','HR Drive/WHS','HR Drive/Health and Safety','Expand the abbreviation for readability.','Emergency Plan.pdf|Inspection.pdf']]
 const $=id=>document.getElementById(id),esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;"),base=s=>s.split('/').pop()
-const workspace={native:false,root:'',displayPrefix:'',name:'',nodeCount:0,errorCount:0,lastDirectory:'',snapshotId:'',created:'',scan:{running:false,visited:0,errors:0},error:''}
+const workspace={native:false,root:'',roots:[],displayPrefix:'',name:'',nodeCount:0,errorCount:0,lastDirectory:'',snapshotId:'',created:'',scan:{running:false,visited:0,errors:0},error:''}
 function win(s){return workspace.native?winNative(s):'G:\\Shared Drives\\'+s.replaceAll('/','\\')}
 function winNative(s){
+ const roots=workspace.roots||[]
+ if(roots.length>1){
+  if(!s)return roots.map(r=>r.path).join(' · ')
+  const first=s.split('/')[0]
+  const hit=roots.find(r=>r.name===first)||roots.find(r=>r.name.toLowerCase()===first.toLowerCase())
+  if(!hit)return s.replaceAll('/','\\')
+  const rest=s.includes('/')?s.slice(s.indexOf('/')+1).replaceAll('/','\\'):''
+  return hit.path.replace(/[\\/]+$/,'')+(rest?'\\'+rest:'')
+ }
  if(!s)return workspace.root
  const slash=s.replaceAll('/','\\')
  if(workspace.displayPrefix)return workspace.displayPrefix.replace(/[\\/]+$/,'')+'\\'+slash
@@ -188,7 +197,8 @@ if(page===0&&workspace.native&&!data.length){
 if(page===3){settings();return}
 let n=data.length-count('Pending'),pct=data.length?n/data.length*100:0
 const heading=imported?'Imported plan':workspace.native?(esc(workspace.name)||'Select a folder'):'Shared drives clean-up'
-const sub=page===0?(workspace.native?(workspace.root?esc(workspace.root)+' &nbsp; / &nbsp; ':'No folder scanned &nbsp; / &nbsp; ')+data.length+' changes &nbsp; / &nbsp; <span class="bad">'+conflicts()+'</span>': '3 shared drives &nbsp; / &nbsp; '+data.length+' changes &nbsp; / &nbsp; <span class="bad">'+conflicts()+'</span>'):page===1?'Affected paths only · Pending changes are included in the preview.':workspace.native?'History for this plan':'Decisions in this demo session'
+const scanned=workspace.native&&(workspace.roots||[]).length>1?workspace.roots.length+' folders':workspace.root
+const sub=page===0?(workspace.native?(scanned?esc(scanned)+' &nbsp; / &nbsp; ':'No folder scanned &nbsp; / &nbsp; ')+data.length+' changes &nbsp; / &nbsp; <span class="bad">'+conflicts()+'</span>': '3 shared drives &nbsp; / &nbsp; '+data.length+' changes &nbsp; / &nbsp; <span class="bad">'+conflicts()+'</span>'):page===1?'Affected paths only · Pending changes are included in the preview.':workspace.native?'History for this plan':'Decisions in this demo session'
 $('app').innerHTML='<div class="flex top"><div><h1>'+[heading,'Folder tree','Activity'][page]+'</h1><small>'+sub+'</small></div><div class="push"><small>'+n+' of '+data.length+' reviewed</small><div class="progress"><div style="width:'+pct+'%"></div></div></div>'+btn(done?(workspace.native?'Dry run complete':'Simulation complete'):'Review plan','summaryPlan()','green')+'</div>'+(page===0?'<div class="grid"><section class="panel"><div class="filters line"><input type="search" aria-label="Search changes" placeholder="Search folders and files…" oninput="search(this.value)" id="search"><div class="tabs" id="tabs"></div></div><div class="list" id="list"></div></section><section class="panel right" id="detail"></section></div>':page===1?treeView():activityView())+'<p class="muted">'+(workspace.native?'Read-only · No files will be changed.':'Simulation only · No files will be changed. Refreshing clears decisions.')+'</p>'
 if(!page){$('search').value=q;paint()}
 }

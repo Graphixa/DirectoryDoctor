@@ -100,6 +100,30 @@ func TestPartialFailureDoesNotMarkLaterOK(t *testing.T) {
 	}
 }
 
+func TestDryRunMoveBetweenRoots(t *testing.T) {
+	base := t.TempDir()
+	downloads := filepath.Join(base, "Downloads")
+	photos := filepath.Join(base, "Photos")
+	mustMkdir(t, downloads)
+	mustMkdir(t, photos)
+	mustWrite(t, filepath.Join(downloads, "shot.jpg"), "img")
+	snap, err := scanner.Scan(context.Background(), scanner.Options{Roots: []string{downloads, photos}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, dest := nodeNamed(snap, "shot.jpg"), folderNamed(snap, "Photos")
+	beforeA, beforeB := treeStamp(t, downloads), treeStamp(t, photos)
+	plan := planner.Plan{ID: "p1", SnapshotID: snap.ID, Operations: []planner.Operation{
+		{ID: "move", Action: planner.Move, TargetIDs: []string{file.ID}, DestinationParentID: dest.ID, Decision: planner.Approved, Revision: 1},
+	}}
+	sum := DryRun(context.Background(), Input{Root: snap.Root, Snapshot: snap, Plan: plan}, nil)
+	if !sum.OK || len(sum.Steps) != 1 || sum.Steps[0].Original != "Downloads/shot.jpg" || sum.Steps[0].Resulting != "Photos/shot.jpg" {
+		t.Fatalf("cross-root dry-run: %+v", sum)
+	}
+	assertUnchanged(t, downloads, beforeA)
+	assertUnchanged(t, photos, beforeB)
+}
+
 func TestInterruptedDryRun(t *testing.T) {
 	snap, root, file := scanFile(t)
 	before := treeStamp(t, root)

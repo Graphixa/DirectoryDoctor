@@ -105,7 +105,7 @@ func evaluate(ctx context.Context, in Input, progress ProgressFunc) Summary {
 	virtual := map[string]bool{}
 	absByID := map[string]string{}
 	for id, n := range byID {
-		absByID[id] = nodeAbs(in.Root, n, rootPath)
+		absByID[id] = nodeAbs(in, n, rootPath)
 		virtual[id] = true
 	}
 
@@ -115,7 +115,7 @@ func evaluate(ctx context.Context, in Input, progress ProgressFunc) Summary {
 		if progress != nil {
 			progress(i, len(ordered), op.ID)
 		}
-		orig, result := paths(op, byID, absByID, rootPath, in.Root)
+		orig, result := paths(op, byID, absByID, rootPath, in)
 		st := Step{OperationID: op.ID, Action: string(op.Action), Original: orig, Resulting: result, Status: "ok"}
 		switch {
 		case ctx.Err() != nil:
@@ -123,7 +123,7 @@ func evaluate(ctx context.Context, in Input, progress ProgressFunc) Summary {
 			halt = st.Message
 			sum.Steps = append(sum.Steps, st)
 			for _, rest := range ordered[i+1:] {
-				o, r := paths(rest, byID, absByID, rootPath, in.Root)
+				o, r := paths(rest, byID, absByID, rootPath, in)
 				sum.Steps = append(sum.Steps, Step{OperationID: rest.ID, Action: string(rest.Action), Original: o, Resulting: r, Status: "cancelled", Message: halt})
 			}
 			goto done
@@ -312,9 +312,9 @@ func moveAbs(op planner.Operation, absByID map[string]string) (src, dest string)
 	return src, absByID[op.DestinationParentID]
 }
 
-func paths(op planner.Operation, byID map[string]scanner.Node, absByID map[string]string, rootPath, root string) (orig, result string) {
+func paths(op planner.Operation, byID map[string]scanner.Node, absByID map[string]string, rootPath string, in Input) (orig, result string) {
 	if op.Action == planner.Create {
-		return "", relPath(root, joinAbs(destParent(op, byID, absByID), op.NewName), rootPath)
+		return "", relPath(in, joinAbs(destParent(op, byID, absByID), op.NewName), rootPath)
 	}
 	if len(op.TargetIDs) > 0 {
 		orig = byID[op.TargetIDs[0]].Path
@@ -324,16 +324,28 @@ func paths(op planner.Operation, byID map[string]scanner.Node, absByID map[strin
 		if n, ok := byID[op.DestinationParentID]; ok {
 			return orig, n.Path
 		}
-		return orig, relPath(root, parent, rootPath)
+		return orig, relPath(in, parent, rootPath)
 	}
 	name := resultName(op, byID)
 	if name == "" {
-		return orig, relPath(root, parent, rootPath)
+		return orig, relPath(in, parent, rootPath)
 	}
-	return orig, relPath(root, joinAbs(parent, name), rootPath)
+	return orig, relPath(in, joinAbs(parent, name), rootPath)
 }
 
-func nodeAbs(root string, n scanner.Node, rootPath string) string {
+func nodeAbs(in Input, n scanner.Node, rootPath string) string {
+	if len(in.Snapshot.Roots) > 0 {
+		first, rest, _ := strings.Cut(n.Path, "/")
+		for _, r := range in.Snapshot.Roots {
+			if strings.EqualFold(r.Name, first) {
+				if rest == "" {
+					return r.Path
+				}
+				return filepath.Join(r.Path, filepath.FromSlash(rest))
+			}
+		}
+	}
+	root := in.Root
 	if n.Path == "" || n.Path == rootPath {
 		return root
 	}
@@ -351,10 +363,34 @@ func joinAbs(parent, name string) string {
 	return filepath.Join(parent, name)
 }
 
-func relPath(root, abs, rootPath string) string {
+func relPath(in Input, abs, rootPath string) string {
 	if abs == "" {
 		return ""
 	}
+	if len(in.Snapshot.Roots) > 0 {
+		best, bestLen := "", -1
+		clean := filepath.Clean(abs)
+		for _, r := range in.Snapshot.Roots {
+			root := filepath.Clean(r.Path)
+			if strings.EqualFold(clean, root) {
+				if len(root) > bestLen {
+					best, bestLen = r.Name, len(root)
+				}
+				continue
+			}
+			rel, err := filepath.Rel(root, clean)
+			if err != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+				continue
+			}
+			if len(root) > bestLen {
+				best, bestLen = r.Name+"/"+filepath.ToSlash(rel), len(root)
+			}
+		}
+		if best != "" {
+			return best
+		}
+	}
+	root := in.Root
 	rel, err := filepath.Rel(filepath.Dir(root), abs)
 	if err != nil {
 		return filepath.ToSlash(abs)

@@ -18,9 +18,16 @@ import (
 
 type Options struct {
 	Root     string
+	Roots    []string
 	MaxDepth int // 0 = unlimited
 	Exclude  []string
 	Progress func(Progress)
+}
+
+// RootRef is one selected directory in a multi-root snapshot.
+type RootRef struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
 }
 
 type Progress struct {
@@ -51,6 +58,7 @@ type Snapshot struct {
 	SchemaVersion string      `json:"schemaVersion"`
 	ID            string      `json:"id"`
 	Root          string      `json:"root"`
+	Roots         []RootRef   `json:"roots,omitempty"`
 	Created       string      `json:"created"`
 	Provider      string      `json:"provider"`
 	Nodes         []Node      `json:"nodes"`
@@ -78,11 +86,21 @@ func (s Snapshot) Planner() planner.Snapshot {
 	return planner.Snapshot{ID: s.ID, Nodes: nodes}
 }
 
+const scanRootAttr = "scanRoot="
+
 func Scan(ctx context.Context, opt Options) (Snapshot, error) {
-	root, err := validateRoot(opt.Root)
+	roots := opt.Roots
+	if len(roots) == 0 && opt.Root != "" {
+		roots = []string{opt.Root}
+	}
+	cleaned, err := normalizeRoots(roots)
 	if err != nil {
 		return Snapshot{}, err
 	}
+	if len(cleaned) > 1 {
+		return scanMany(ctx, cleaned, opt)
+	}
+	root := cleaned[0]
 	created := time.Now().UTC().Truncate(time.Second)
 	rootName := filepath.Base(root)
 	if rootName == "" || rootName == "." || rootName == string(filepath.Separator) {
@@ -196,6 +214,172 @@ func Scan(ctx context.Context, opt Options) (Snapshot, error) {
 	return snap, nil
 }
 
+func scanMany(ctx context.Context, roots []string, opt Options) (Snapshot, error) {
+	created := time.Now().UTC().Truncate(time.Second)
+	var nodes []Node
+	var errs []ScanError
+	refs := make([]RootRef, 0, len(roots))
+	used := map[string]bool{}
+	visited := 0
+	for _, root := range roots {
+		if err := ctx.Err(); err != nil {
+			return Snapshot{}, err
+		}
+		base := visited
+		partOpt := opt
+		partOpt.Root = root
+		partOpt.Roots = nil
+		partOpt.Progress = func(p Progress) {
+			if opt.Progress == nil {
+				return
+			}
+			opt.Progress(Progress{Visited: base + p.Visited, Errors: len(errs) + p.Errors, Current: p.Current})
+		}
+		part, err := Scan(ctx, partOpt)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		ri := rootIndex(part.Nodes)
+		if ri < 0 {
+			return Snapshot{}, errors.New("scan produced no root")
+		}
+		name := uniqueRootName(part.Nodes[ri].Name, used)
+		if name != part.Nodes[ri].Name {
+			reprefix(part.Nodes, part.Nodes[ri].Name, name)
+		}
+		part.Nodes[ri].Attrs = appendUnique(part.Nodes[ri].Attrs, scanRootAttr+root)
+		nodes = append(nodes, part.Nodes...)
+		errs = append(errs, part.Errors...)
+		refs = append(refs, RootRef{Path: root, Name: name})
+		visited += len(part.Nodes)
+	}
+	snap := Snapshot{
+		SchemaVersion: "0.1",
+		Root:          roots[0],
+		Roots:         refs,
+		Created:       created.Format(time.RFC3339),
+		Provider:      "local",
+		Nodes:         nodes,
+		Errors:        errs,
+	}
+	snap.ID = snapshotID(snap)
+	return snap, nil
+}
+
+func normalizeRoots(roots []string) ([]string, error) {
+	var cleaned []string
+	for _, root := range roots {
+		abs, err := validateRoot(root)
+		if err != nil {
+			return nil, err
+		}
+		dup := false
+		for _, have := range cleaned {
+			if samePath(have, abs) {
+				dup = true
+				break
+			}
+		}
+		if !dup {
+			cleaned = append(cleaned, abs)
+		}
+	}
+	if len(cleaned) == 0 {
+		return nil, errors.New("directory is required")
+	}
+	kept := cleaned[:0]
+	for i, root := range cleaned {
+		nested := false
+		for j, other := range cleaned {
+			if i != j && containsPath(other, root) {
+				nested = true
+				break
+			}
+		}
+		if !nested {
+			kept = append(kept, root)
+		}
+	}
+	return kept, nil
+}
+
+func uniqueRootName(name string, used map[string]bool) string {
+	base := name
+	n := 2
+	for used[strings.ToLower(name)] {
+		name = fmt.Sprintf("%s (%d)", base, n)
+		n++
+	}
+	used[strings.ToLower(name)] = true
+	return name
+}
+
+func reprefix(nodes []Node, old, next string) {
+	for i := range nodes {
+		if nodes[i].Name == old && (nodes[i].Path == old || nodes[i].ParentID == "") {
+			nodes[i].Name = next
+		}
+		if nodes[i].Path == old {
+			nodes[i].Path = next
+			continue
+		}
+		if strings.HasPrefix(nodes[i].Path, old+"/") {
+			nodes[i].Path = next + nodes[i].Path[len(old):]
+		}
+	}
+}
+
+func rootIndex(nodes []Node) int {
+	for i := range nodes {
+		if nodes[i].ParentID == "" {
+			return i
+		}
+	}
+	return -1
+}
+
+// RestoreRoots rebuilds multi-root mapping after a snapshot is loaded from storage.
+func RestoreRoots(s *Snapshot) {
+	if s == nil || len(s.Roots) > 0 {
+		return
+	}
+	var roots []RootRef
+	for _, n := range s.Nodes {
+		if n.ParentID != "" {
+			continue
+		}
+		if abs := scanRootPath(n); abs != "" {
+			roots = append(roots, RootRef{Path: abs, Name: n.Name})
+		}
+	}
+	if len(roots) > 1 {
+		s.Roots = roots
+	}
+}
+
+func scanRootPath(n Node) string {
+	for _, a := range n.Attrs {
+		if strings.HasPrefix(a, scanRootAttr) {
+			return strings.TrimPrefix(a, scanRootAttr)
+		}
+	}
+	return ""
+}
+
+func samePath(a, b string) bool {
+	return strings.EqualFold(filepath.Clean(a), filepath.Clean(b))
+}
+
+func containsPath(parent, child string) bool {
+	p := strings.ToLower(filepath.Clean(parent))
+	c := strings.ToLower(filepath.Clean(child))
+	if p == c {
+		return true
+	}
+	sep := string(filepath.Separator)
+	return strings.HasPrefix(c, strings.TrimRight(p, `\/`)+sep)
+}
+
 func validateRoot(root string) (string, error) {
 	if strings.TrimSpace(root) == "" {
 		return "", errors.New("directory is required")
@@ -259,6 +443,9 @@ func pathID(s string) string {
 func snapshotID(s Snapshot) string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%s\n%s\n", s.Root, s.Created)
+	for _, r := range s.Roots {
+		fmt.Fprintf(h, "%s\t%s\n", r.Path, r.Name)
+	}
 	for _, n := range s.Nodes {
 		fmt.Fprintf(h, "%s\t%s\t%s\t%s\t%s\n", n.ID, n.ParentID, n.Path, n.Kind, n.Revision)
 	}

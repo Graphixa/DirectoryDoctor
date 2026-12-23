@@ -94,6 +94,87 @@ func TestCancelScan(t *testing.T) {
 	}
 }
 
+func TestScanManySiblingRoots(t *testing.T) {
+	base := t.TempDir()
+	downloads := filepath.Join(base, "Downloads")
+	docs := filepath.Join(base, "Documents")
+	nested := filepath.Join(downloads, "Old")
+	mustMkdir(t, downloads)
+	mustMkdir(t, docs)
+	mustMkdir(t, nested)
+	mustWrite(t, filepath.Join(downloads, "photo.jpg"), "p")
+	mustWrite(t, filepath.Join(docs, "notes.txt"), "n")
+	mustWrite(t, filepath.Join(nested, "skip.txt"), "s")
+
+	snap, err := Scan(context.Background(), Options{Roots: []string{downloads, docs, nested, downloads}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snap.Roots) != 2 {
+		t.Fatalf("roots: %+v", snap.Roots)
+	}
+	byPath := map[string]Node{}
+	roots := 0
+	for _, n := range snap.Nodes {
+		byPath[n.Path] = n
+		if n.ParentID == "" {
+			roots++
+		}
+	}
+	if roots != 2 {
+		t.Fatalf("root count %d", roots)
+	}
+	if byPath["Downloads/photo.jpg"].Kind != "file" || byPath["Documents/notes.txt"].Kind != "file" {
+		t.Fatalf("nodes: %+v", byPath)
+	}
+	if _, ok := byPath["Downloads/Old/skip.txt"]; !ok {
+		t.Fatal("nested selection should stay inside the parent scan")
+	}
+
+	ps := snap.Planner()
+	var photo, documents string
+	for _, n := range ps.Nodes {
+		if n.Name == "photo.jpg" {
+			photo = n.ID
+		}
+		if n.Name == "Documents" && n.ParentID == "" {
+			documents = n.ID
+		}
+	}
+	preview, findings := planner.PreviewPlan(ps, planner.Plan{
+		SnapshotID: ps.ID,
+		Operations: []planner.Operation{{
+			ID: "op1", Action: planner.Move, TargetIDs: []string{photo}, DestinationParentID: documents, Revision: 1,
+		}},
+	})
+	if len(findings) != 0 || len(preview) != 1 {
+		t.Fatalf("cross-root move: %+v %v", preview, findings)
+	}
+}
+
+func TestScanManyDisambiguatesNames(t *testing.T) {
+	a := filepath.Join(t.TempDir(), "Photos")
+	b := filepath.Join(t.TempDir(), "Photos")
+	mustMkdir(t, a)
+	mustMkdir(t, b)
+	mustWrite(t, filepath.Join(a, "a.jpg"), "a")
+	mustWrite(t, filepath.Join(b, "b.jpg"), "b")
+	snap, err := Scan(context.Background(), Options{Roots: []string{a, b}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snap.Roots[0].Name != "Photos" || snap.Roots[1].Name != "Photos (2)" {
+		t.Fatalf("names: %+v", snap.Roots)
+	}
+	byPath := map[string]bool{}
+	for _, n := range snap.Nodes {
+		byPath[n.Path] = true
+	}
+	if !byPath["Photos/a.jpg"] || !byPath["Photos (2)/b.jpg"] {
+		t.Fatalf("paths: %v", byPath)
+	}
+}
+
 func TestRejectSymlinkRoot(t *testing.T) {
 	dir := t.TempDir()
 	target := filepath.Join(dir, "real")

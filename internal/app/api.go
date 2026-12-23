@@ -24,7 +24,7 @@ import (
 
 type API struct {
 	Log  *slog.Logger
-	Pick func() (string, error)
+	Pick func() ([]string, error)
 
 	mu      sync.Mutex
 	cfg     config.File
@@ -59,23 +59,24 @@ type runState struct {
 }
 
 type status struct {
-	Native           bool      `json:"native"`
-	ExecutionEnabled bool      `json:"executionEnabled"`
-	Root             string    `json:"root,omitempty"`
-	DisplayPrefix    string    `json:"displayPrefix,omitempty"`
-	Name             string    `json:"name,omitempty"`
-	LastDirectory    string    `json:"lastDirectory,omitempty"`
-	SnapshotID       string    `json:"snapshotId,omitempty"`
-	NodeCount        int       `json:"nodeCount,omitempty"`
-	ErrorCount       int       `json:"errorCount,omitempty"`
-	Created          string    `json:"created,omitempty"`
-	PlanID           string    `json:"planId,omitempty"`
-	ReviewCount      int       `json:"reviewCount,omitempty"`
-	Scan             scanState `json:"scan"`
-	DryRun           runState  `json:"dryRun"`
+	Native           bool              `json:"native"`
+	ExecutionEnabled bool              `json:"executionEnabled"`
+	Root             string            `json:"root,omitempty"`
+	Roots            []scanner.RootRef `json:"roots,omitempty"`
+	DisplayPrefix    string            `json:"displayPrefix,omitempty"`
+	Name             string            `json:"name,omitempty"`
+	LastDirectory    string            `json:"lastDirectory,omitempty"`
+	SnapshotID       string            `json:"snapshotId,omitempty"`
+	NodeCount        int               `json:"nodeCount,omitempty"`
+	ErrorCount       int               `json:"errorCount,omitempty"`
+	Created          string            `json:"created,omitempty"`
+	PlanID           string            `json:"planId,omitempty"`
+	ReviewCount      int               `json:"reviewCount,omitempty"`
+	Scan             scanState         `json:"scan"`
+	DryRun           runState          `json:"dryRun"`
 }
 
-func New(log *slog.Logger, pick func() (string, error)) *API {
+func New(log *slog.Logger, pick func() ([]string, error)) *API {
 	if log == nil {
 		log = slog.Default()
 	}
@@ -427,8 +428,12 @@ func (a *API) status() status {
 	}
 	if a.snap != nil {
 		s.Root = a.snap.Root
+		s.Roots = snapshotRoots(a.snap)
 		s.DisplayPrefix = displayPrefix(a.snap.Root)
-		s.Name = filepath.Base(a.snap.Root)
+		s.Name = snapshotName(a.snap)
+		if len(s.Roots) > 1 {
+			s.DisplayPrefix = commonParent(s.Roots)
+		}
 		s.SnapshotID = a.snap.ID
 		s.NodeCount = len(a.snap.Nodes)
 		s.ErrorCount = len(a.snap.Errors)
@@ -446,22 +451,29 @@ func (a *API) postDirectory(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusNotImplemented, "unsupported", "Folder picker is not available.")
 		return
 	}
-	path, err := a.Pick()
+	paths, err := a.Pick()
 	if err != nil {
 		a.Log.Error("directory picker failed", "err", err)
 		writeErr(w, http.StatusInternalServerError, "picker_failed", err.Error())
 		return
 	}
-	if strings.TrimSpace(path) == "" {
+	kept := make([]string, 0, len(paths))
+	for _, path := range paths {
+		if strings.TrimSpace(path) != "" {
+			kept = append(kept, path)
+		}
+	}
+	if len(kept) == 0 {
 		writeJSON(w, http.StatusOK, map[string]any{"cancelled": true})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"path": path})
+	writeJSON(w, http.StatusOK, map[string]any{"path": kept[0], "paths": kept})
 }
 
 func (a *API) postScan(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Path     string   `json:"path"`
+		Paths    []string `json:"paths"`
 		MaxDepth int      `json:"maxDepth"`
 		Exclude  []string `json:"exclude"`
 	}
@@ -470,15 +482,24 @@ func (a *API) postScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.Lock()
-	if req.Path == "" {
-		req.Path = a.cfg.LastDirectory
+	paths := append([]string(nil), req.Paths...)
+	if len(paths) == 0 && strings.TrimSpace(req.Path) != "" {
+		paths = []string{req.Path}
+	}
+	if len(paths) == 0 && a.snap != nil {
+		for _, r := range snapshotRoots(a.snap) {
+			paths = append(paths, r.Path)
+		}
+	}
+	if len(paths) == 0 && a.cfg.LastDirectory != "" {
+		paths = []string{a.cfg.LastDirectory}
 	}
 	if a.scan.Running || a.run.Running {
 		a.mu.Unlock()
 		writeErr(w, http.StatusConflict, "scan_running", "A scan is already running.")
 		return
 	}
-	if strings.TrimSpace(req.Path) == "" {
+	if len(paths) == 0 {
 		a.mu.Unlock()
 		writeErr(w, http.StatusBadRequest, "missing_path", "Select a directory to scan.")
 		return
@@ -491,18 +512,20 @@ func (a *API) postScan(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	a.cancel = cancel
-	a.scan = scanState{Running: true, Path: req.Path}
+	a.scan = scanState{Running: true, Path: strings.Join(paths, " · ")}
 	a.mu.Unlock()
 
-	go a.runScan(ctx, req.Path, req.MaxDepth, req.Exclude)
+	go a.runScan(ctx, paths, req.MaxDepth, req.Exclude)
 	writeJSON(w, http.StatusAccepted, a.status())
 }
 
-func (a *API) runScan(ctx context.Context, path string, maxDepth int, exclude []string) {
-	a.Log.Info("scan started", "path", path)
+func (a *API) runScan(ctx context.Context, paths []string, maxDepth int, exclude []string) {
+	label := strings.Join(paths, " · ")
+	a.Log.Info("scan started", "path", label)
 	start := time.Now()
 	snap, err := scanner.Scan(ctx, scanner.Options{
-		Root:     path,
+		Root:     paths[0],
+		Roots:    paths,
 		MaxDepth: maxDepth,
 		Exclude:  exclude,
 		Progress: func(p scanner.Progress) {
@@ -519,8 +542,16 @@ func (a *API) runScan(ctx context.Context, path string, maxDepth int, exclude []
 	a.cancel = nil
 	if err != nil {
 		a.scan.Err = err.Error()
-		a.Log.Error("scan failed", "path", path, "err", err, "dur", time.Since(start))
+		a.Log.Error("scan failed", "path", label, "err", err, "dur", time.Since(start))
 		return
+	}
+	if a.store != nil {
+		if err := a.store.SaveSnapshot(snap); err != nil {
+			a.scan.Err = "Could not save the scan."
+			a.Log.Error("persist snapshot", "err", err)
+			a.Log.Error("scan failed", "path", label, "err", err, "dur", time.Since(start))
+			return
+		}
 	}
 	a.snap = &snap
 	a.review = nil
@@ -531,12 +562,7 @@ func (a *API) runScan(ctx context.Context, path string, maxDepth int, exclude []
 	if err := config.Save(a.cfg); err != nil {
 		a.Log.Error("config save failed", "err", err)
 	}
-	if a.store != nil {
-		if err := a.store.SaveSnapshot(snap); err != nil {
-			a.Log.Error("persist snapshot", "err", err)
-		}
-	}
-	a.Log.Info("scan finished", "path", snap.Root, "nodes", len(snap.Nodes), "errors", len(snap.Errors), "id", snap.ID, "dur", time.Since(start))
+	a.Log.Info("scan finished", "path", label, "nodes", len(snap.Nodes), "errors", len(snap.Errors), "id", snap.ID, "dur", time.Since(start))
 }
 
 func (a *API) getScan(w http.ResponseWriter, r *http.Request) {
@@ -1018,6 +1044,44 @@ func proposedPath(byID map[string]planner.Node, id string) string {
 		names[i], names[j] = names[j], names[i]
 	}
 	return strings.Join(names, "/")
+}
+
+func snapshotRoots(snap *scanner.Snapshot) []scanner.RootRef {
+	if snap == nil {
+		return nil
+	}
+	if len(snap.Roots) > 0 {
+		return snap.Roots
+	}
+	if snap.Root == "" {
+		return nil
+	}
+	return []scanner.RootRef{{Path: snap.Root, Name: filepath.Base(snap.Root)}}
+}
+
+func snapshotName(snap *scanner.Snapshot) string {
+	roots := snapshotRoots(snap)
+	if len(roots) < 2 {
+		return filepath.Base(snap.Root)
+	}
+	names := make([]string, len(roots))
+	for i, r := range roots {
+		names[i] = r.Name
+	}
+	return strings.Join(names, " · ")
+}
+
+func commonParent(roots []scanner.RootRef) string {
+	if len(roots) == 0 {
+		return ""
+	}
+	parent := filepath.Dir(roots[0].Path)
+	for _, r := range roots[1:] {
+		if !strings.EqualFold(filepath.Dir(r.Path), parent) {
+			return ""
+		}
+	}
+	return displayPrefix(roots[0].Path)
 }
 
 func displayPrefix(root string) string {

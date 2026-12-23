@@ -103,3 +103,47 @@ func TestSessionRoundTrip(t *testing.T) {
 		t.Fatalf("finished snapshot nodes mutated: %+v", first.Nodes)
 	}
 }
+
+func TestSaveMultiRootAfterSingleRoot(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "directorydoctor.db")
+	s, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := filepath.Join(dir, "A")
+	b := filepath.Join(dir, "B")
+	single := scanner.Snapshot{
+		SchemaVersion: "0.1", ID: "snap-a", Root: a, Created: "2026-01-01T00:00:00Z", Provider: "local",
+		Nodes: []scanner.Node{{ID: "na", Name: "A", Kind: "folder", Path: "A"}},
+	}
+	if err := s.SaveSnapshot(single); err != nil {
+		t.Fatal(err)
+	}
+	multi := scanner.Snapshot{
+		SchemaVersion: "0.1", ID: "snap-ab", Root: a, Created: "2026-01-01T00:00:01Z", Provider: "local",
+		Roots: []scanner.RootRef{{Path: a, Name: "A"}, {Path: b, Name: "B"}},
+		Nodes: []scanner.Node{
+			{ID: "na", Name: "A", Kind: "folder", Path: "A", Attrs: []string{"scanRoot=" + a}},
+			{ID: "nb", Name: "B", Kind: "folder", Path: "B", Attrs: []string{"scanRoot=" + b}},
+		},
+	}
+	if err := s.SaveSnapshot(multi); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s2, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s2.Close() })
+	sess, err := s2.LoadSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sess.Snapshot == nil || sess.Snapshot.ID != "snap-ab" || len(sess.Snapshot.Roots) != 2 {
+		t.Fatalf("resume: %+v", sess.Snapshot)
+	}
+}

@@ -35,7 +35,7 @@ let recent=readLocal('recent',[])
 recent=Array.isArray(recent)?recent.filter(p=>typeof p==='string').slice(0,4):[]
 function rememberDirectory(path){
  if(!path||!preferences.history)return
- recent=[path,...recent.filter(p=>p!==path)].slice(0,4);saveLocal('recent',recent)
+  recent=[path,...recent.filter(p=>p!==path)].slice(0,8);saveLocal('recent',recent)
 }
 function resetPlanning(){
  method=workspace.native&&llm.hasKey?'ai':'external'
@@ -68,7 +68,7 @@ function directoryStep(){
  const ready=snapshotId&&nodes.length&&!workspace.scan?.running
  const history=workspace.native&&preferences.history&&recent.length?'<section class="panel pad"><div class="flex"><h2>Recent directories</h2>'+btn('Clear history',"recent=[];saveLocal('recent',[]);draw()",'plain push')+'</div>'+recent.map((p,i)=>'<button class="recent" onclick="startScan(recent['+i+'])">'+icon('folder')+esc(p)+'</button>').join('')+'</section>':''
  return '<div class="wizardGrid"><div class="settingsStack">'+(workspace.native?scanPanel():demo)+history+'</div><section class="panel pad"><h2>Scan summary</h2>'+
- (ready?metrics([[nodes.length-files,'Folders'],[files,'Files']])+'<p class="muted">Scan metadata · '+Math.ceil(new Blob([JSON.stringify(nodes.map(n=>[n.id,n.parentId,n.name||base(n.path),n.kind]))]).size/1024).toLocaleString()+' KiB</p><p class="muted">Only names and metadata are scanned. Nothing changes during planning.</p>'+btn('Continue →','goStep(1)','green')+
+    (ready&&!(workspace.native&&typeof scanPaths==='function'&&scanPaths().length&&!sameScan(scanPaths(),(workspace.roots&&workspace.roots.length)?workspace.roots.map(r=>r.path):(workspace.root?[workspace.root]:[])))?metrics([[nodes.length-files,'Folders'],[files,'Files']])+'<p class="muted">Scan metadata · '+Math.ceil(new Blob([JSON.stringify(nodes.map(n=>[n.id,n.parentId,n.name||base(n.path),n.kind]))]).size/1024).toLocaleString()+' KiB</p><p class="muted">Only names and metadata are scanned. Nothing changes during planning.</p>'+btn('Continue →','goStep(1)','green')+
  (workspace.native&&llm.hasKey?'<hr><h3>Use current preferences</h3><p class="muted">Send visible names, IDs, hierarchy and current planning context to '+esc(llm.baseURL||llmDefaultBase(llm.provider))+' using '+esc(llm.model)+' · '+esc(planPrefs.files)+' · '+esc(planPrefs.intensity)+'. API charges may apply.</p>'+btn('Quick plan',"chooseMethod('ai');generatePlan()"):''):'<p class="muted">Choose a directory to see its contents here.</p>')+'</section></div>'
 }
 function metrics(pairs){

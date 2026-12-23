@@ -41,7 +41,7 @@ func assertConfigJSONHidesKey(t *testing.T, secret string) {
 	}
 }
 
-func newAPI(t *testing.T, pick func() (string, error)) *API {
+func newAPI(t *testing.T, pick func() ([]string, error)) *API {
 	t.Helper()
 	api := New(nil, pick)
 	t.Cleanup(api.Close)
@@ -73,7 +73,7 @@ func TestScanLifecycle(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	api := newAPI(t, func() (string, error) { return root, nil })
+	api := newAPI(t, func() ([]string, error) { return []string{root}, nil })
 	srv := httptest.NewServer(api.Handler())
 	t.Cleanup(srv.Close)
 
@@ -91,7 +91,8 @@ func TestScanLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	picked := readJSON(t, res)
-	if picked["path"] != root {
+	paths, _ := picked["paths"].([]any)
+	if picked["path"] != root || len(paths) != 1 || paths[0] != root {
 		t.Fatalf("pick: %v", picked)
 	}
 
@@ -1013,6 +1014,140 @@ func TestLLMErrorRedactsKey(t *testing.T) {
 	}
 	if strings.Contains(logs.String(), secret) {
 		t.Fatalf("logs leaked key: %s", logs.String())
+	}
+}
+
+func TestScanManyPaths(t *testing.T) {
+	isolateConfig(t)
+	base := t.TempDir()
+	downloads := filepath.Join(base, "Downloads")
+	docs := filepath.Join(base, "Documents")
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(downloads, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "b.txt"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"paths":[`+jsonString(downloads)+`,`+jsonString(docs)+`]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+
+	snap := waitSnapshot(t, srv.URL)
+	roots, _ := snap["roots"].([]any)
+	if len(roots) != 2 {
+		t.Fatalf("snapshot roots: %v", snap["roots"])
+	}
+	nodes, _ := snap["nodes"].([]any)
+	found := map[string]bool{}
+	for _, raw := range nodes {
+		n, _ := raw.(map[string]any)
+		if p, _ := n["path"].(string); p != "" {
+			found[p] = true
+		}
+	}
+	if !found["Downloads/a.txt"] || !found["Documents/b.txt"] {
+		t.Fatalf("nodes: %v", found)
+	}
+
+	api.Close()
+	api2 := newAPI(t, nil)
+	t.Cleanup(api2.Close)
+	if api2.snap == nil || len(api2.snap.Roots) != 2 {
+		t.Fatalf("resume roots: %+v", api2.snap)
+	}
+}
+
+func TestScanManyAfterSingleRoot(t *testing.T) {
+	isolateConfig(t)
+	base := t.TempDir()
+	downloads := filepath.Join(base, "Downloads")
+	docs := filepath.Join(base, "Documents")
+	if err := os.MkdirAll(downloads, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(docs, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(downloads, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(docs, "b.txt"), []byte("y"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(downloads)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	first := waitSnapshot(t, srv.URL)
+	firstID, _ := first["id"].(string)
+
+	res, err = http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"paths":[`+jsonString(downloads)+`,`+jsonString(docs)+`]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+
+	deadline := time.Now().Add(5 * time.Second)
+	var snap map[string]any
+	for time.Now().Before(deadline) {
+		st, err := http.Get(srv.URL + "/api/status")
+		if err != nil {
+			t.Fatal(err)
+		}
+		status := readJSON(t, st)
+		scan, _ := status["scan"].(map[string]any)
+		if scan["running"] == true {
+			time.Sleep(20 * time.Millisecond)
+			continue
+		}
+		if errMsg, _ := scan["error"].(string); errMsg != "" {
+			t.Fatalf("scan error: %s", errMsg)
+		}
+		if id, _ := status["snapshotId"].(string); id != "" && id != firstID {
+			snap = waitSnapshot(t, srv.URL)
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if snap == nil {
+		t.Fatal("timed out waiting for multi-root snapshot")
+	}
+	roots, _ := snap["roots"].([]any)
+	if len(roots) != 2 {
+		t.Fatalf("snapshot roots: %v", snap["roots"])
+	}
+
+	api.Close()
+	api2 := newAPI(t, nil)
+	t.Cleanup(api2.Close)
+	if api2.snap == nil || len(api2.snap.Roots) != 2 {
+		t.Fatalf("resume roots: %+v", api2.snap)
 	}
 }
 

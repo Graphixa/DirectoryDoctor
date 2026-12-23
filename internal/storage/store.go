@@ -229,8 +229,15 @@ func (s *Store) SaveSnapshot(snap scanner.Snapshot) error {
 	if snap.ID == "" {
 		return fmt.Errorf("snapshot id required")
 	}
-	wsID := workspaceID(snap.Root)
+	wsID := workspaceID(workspaceKey(snap))
 	name := filepath.Base(snap.Root)
+	if len(snap.Roots) > 1 {
+		names := make([]string, len(snap.Roots))
+		for i, r := range snap.Roots {
+			names[i] = r.Name
+		}
+		name = strings.Join(names, " · ")
+	}
 	ts := now()
 	errJSON, err := json.Marshal(snap.Errors)
 	if err != nil {
@@ -245,8 +252,8 @@ func (s *Store) SaveSnapshot(snap scanner.Snapshot) error {
 	}
 	defer tx.Rollback()
 	if _, err := tx.Exec(`INSERT INTO workspaces(id, root, name, created_at, updated_at) VALUES (?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET name=excluded.name, updated_at=excluded.updated_at`,
-		wsID, snap.Root, name, ts, ts); err != nil {
+		ON CONFLICT(id) DO UPDATE SET root=excluded.root, name=excluded.name, updated_at=excluded.updated_at`,
+		wsID, workspaceKey(snap), name, ts, ts); err != nil {
 		return err
 	}
 	_, err = tx.Exec(`INSERT INTO snapshots(id, workspace_id, schema_version, root, created_at, provider, errors_json) VALUES (?,?,?,?,?,?,?)`,
@@ -471,7 +478,11 @@ func (s *Store) LoadSnapshot(id string) (scanner.Snapshot, error) {
 		}
 		snap.Nodes = append(snap.Nodes, n)
 	}
-	return snap, rows.Err()
+	if err := rows.Err(); err != nil {
+		return snap, err
+	}
+	scanner.RestoreRoots(&snap)
+	return snap, nil
 }
 
 func (s *Store) Pref(key string) string {
@@ -780,6 +791,18 @@ func choiceSummary(raw string) string {
 		return "resolved"
 	}
 	return strings.Join(parts, ", ")
+}
+
+func workspaceKey(snap scanner.Snapshot) string {
+	if len(snap.Roots) < 2 {
+		return snap.Root
+	}
+	keys := make([]string, len(snap.Roots))
+	for i, r := range snap.Roots {
+		keys[i] = strings.ToLower(filepath.Clean(r.Path))
+	}
+	sort.Strings(keys)
+	return strings.Join(keys, "\n")
 }
 
 func workspaceID(root string) string {

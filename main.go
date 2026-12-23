@@ -48,12 +48,12 @@ func main() {
 		os.Exit(1)
 	}
 
-	api.Pick = func() (string, error) {
+	api.Pick = func() ([]string, error) {
 		return wailsApp.Dialog.OpenFile().
-			SetTitle("Select a directory to scan").
+			SetTitle("Select directories to scan").
 			CanChooseDirectories(true).
 			CanChooseFiles(false).
-			PromptForSingleSelection()
+			PromptForMultipleSelection()
 	}
 
 	wailsApp.Window.NewWithOptions(application.WebviewWindowOptions{
