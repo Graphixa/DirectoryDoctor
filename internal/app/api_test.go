@@ -1,0 +1,723 @@
+package app
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+)
+
+func isolateConfig(t *testing.T) {
+	t.Helper()
+	dir := t.TempDir()
+	t.Setenv("APPDATA", dir)
+	t.Setenv("XDG_CONFIG_HOME", dir)
+}
+
+func newAPI(t *testing.T, pick func() (string, error)) *API {
+	t.Helper()
+	api := New(nil, pick)
+	t.Cleanup(api.Close)
+	return api
+}
+
+func waitSnapshot(t *testing.T, base string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		res, err := http.Get(base + "/api/snapshot")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.StatusCode == http.StatusOK {
+			return readJSON(t, res)
+		}
+		io.Copy(io.Discard, res.Body)
+		res.Body.Close()
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for snapshot")
+	return nil
+}
+
+func TestScanLifecycle(t *testing.T) {
+	isolateConfig(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api := newAPI(t, func() (string, error) { return root, nil })
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+
+	res, err := http.Get(srv.URL + "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := readJSON(t, res)
+	if body["native"] != true || body["executionEnabled"] != false {
+		t.Fatalf("status: %v", body)
+	}
+
+	res, err = http.Post(srv.URL+"/api/directory", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	picked := readJSON(t, res)
+	if picked["path"] != root {
+		t.Fatalf("pick: %v", picked)
+	}
+
+	res, err = http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+
+	snap := waitSnapshot(t, srv.URL)
+	if snap["id"] == nil || snap["root"] != root {
+		t.Fatalf("snapshot: %v", snap)
+	}
+	nodes, _ := snap["nodes"].([]any)
+	if len(nodes) < 2 {
+		t.Fatalf("nodes: %v", nodes)
+	}
+}
+
+func TestResumeSession(t *testing.T) {
+	isolateConfig(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	api1 := newAPI(t, nil)
+	srv1 := httptest.NewServer(api1.Handler())
+	res, err := http.Post(srv1.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	snap := waitSnapshot(t, srv1.URL)
+	file := firstFile(t, snap)
+	from := file["path"].(string)
+	to := strings.TrimSuffix(from, file["name"].(string)) + "b.txt"
+	body := `{"imported":true,"items":[{"id":"op1","i":0,"from":` + jsonString(from) + `,"to":` + jsonString(to) + `,"type":"Rename","status":"Approved","note":"clearer name"}]}`
+	res, err = http.Post(srv1.URL+"/api/plan", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readJSON(t, res)
+	if saved["planId"] == nil {
+		t.Fatalf("plan: %v", saved)
+	}
+	srv1.Close()
+	api1.Close()
+
+	api2 := newAPI(t, nil)
+	srv2 := httptest.NewServer(api2.Handler())
+	t.Cleanup(srv2.Close)
+	res, err = http.Get(srv2.URL + "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := readJSON(t, res)
+	if st["snapshotId"] != snap["id"] || st["root"] != root {
+		t.Fatalf("status resume: %v", st)
+	}
+	res, err = http.Get(srv2.URL + "/api/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := readJSON(t, res)
+	if again["id"] != snap["id"] {
+		t.Fatalf("snapshot resume: %v", again)
+	}
+	review, _ := again["review"].(map[string]any)
+	items, _ := review["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("review: %v", again["review"])
+	}
+	item := items[0].(map[string]any)
+	if item["status"] != "Pending" || item["note"] != "clearer name" {
+		t.Fatalf("imported decision must resume pending: %v", item)
+	}
+}
+
+func TestDecisionRoundTrip(t *testing.T) {
+	isolateConfig(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	api1 := newAPI(t, nil)
+	srv1 := httptest.NewServer(api1.Handler())
+	res, err := http.Post(srv1.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	waitSnapshot(t, srv1.URL)
+	body := `{"imported":false,"items":[{"id":"op1","i":0,"from":"a.txt","to":"b.txt","type":"Rename","status":"Approved","note":"keep this","revision":1}]}`
+	res, err = http.Post(srv1.URL+"/api/plan", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readJSON(t, res)
+	if reviewItem(t, saved, 0)["status"] != "Approved" {
+		t.Fatalf("decision save: %v", saved)
+	}
+	srv1.Close()
+	api1.Close()
+
+	api2 := newAPI(t, nil)
+	srv2 := httptest.NewServer(api2.Handler())
+	t.Cleanup(srv2.Close)
+	res, err = http.Get(srv2.URL + "/api/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := readJSON(t, res)
+	review, _ := again["review"].(map[string]any)
+	item := reviewItem(t, review, 0)
+	if item["status"] != "Approved" || item["note"] != "keep this" || item["to"] != "b.txt" {
+		t.Fatalf("decision resume: %v", review)
+	}
+
+	body = `{"imported":false,"items":[{"id":"op1","i":0,"from":"a.txt","to":"c.txt","type":"Rename","status":"Approved","note":"keep this","revision":1}]}`
+	res, err = http.Post(srv2.URL+"/api/plan", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	revised := readJSON(t, res)
+	item = reviewItem(t, revised, 0)
+	if item["status"] != "Pending" {
+		t.Fatalf("edit must revoke approval: %v", item)
+	}
+	rev, _ := item["revision"].(float64)
+	if rev < 2 {
+		t.Fatalf("revision: %v", item)
+	}
+}
+
+func reviewItem(t *testing.T, obj map[string]any, i int) map[string]any {
+	t.Helper()
+	items, _ := obj["items"].([]any)
+	if i >= len(items) {
+		t.Fatalf("items: %v", obj)
+	}
+	item, _ := items[i].(map[string]any)
+	return item
+}
+
+func TestProposedTreeOnPlan(t *testing.T) {
+	isolateConfig(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	snap := waitSnapshot(t, srv.URL)
+	file := firstFile(t, snap)
+	from := file["path"].(string)
+	to := strings.TrimSuffix(from, file["name"].(string)) + "b.txt"
+	body := `{"imported":false,"items":[{"id":"op1","i":0,"from":` + jsonString(from) + `,"to":` + jsonString(to) + `,"type":"Rename","status":"Pending","revision":1}]}`
+	res, err = http.Post(srv.URL+"/api/plan", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readJSON(t, res)
+	got := findProposed(t, saved["proposed"], file["id"].(string))
+	if got["name"] != "b.txt" || got["path"] != to {
+		t.Fatalf("proposed rename: %v", got)
+	}
+	res, err = http.Get(srv.URL + "/api/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again := readJSON(t, res)
+	got = findProposed(t, again["proposed"], file["id"].(string))
+	if got["name"] != "b.txt" {
+		t.Fatalf("snapshot proposed: %v", again["proposed"])
+	}
+	res, err = http.Get(srv.URL + "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := readJSON(t, res)
+	if st["executionEnabled"] != false {
+		t.Fatalf("execution must stay off: %v", st)
+	}
+}
+
+func TestImportPlanRejectsAndStripsApproval(t *testing.T) {
+	isolateConfig(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	snap := waitSnapshot(t, srv.URL)
+	file := firstFile(t, snap)
+
+	bad := map[string]any{
+		"schemaVersion": "0.1", "id": "p1", "snapshotId": "wrong",
+		"operations": []any{map[string]any{"id": "op1", "revision": 1, "action": "rename", "targetIds": []string{file["id"].(string)}, "newName": "b.txt", "decision": "approved"}},
+	}
+	raw, _ := json.Marshal(bad)
+	res, err = http.Post(srv.URL+"/api/plan", "application/json", strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	rejected := readJSON(t, res)
+	findings, _ := rejected["findings"].([]any)
+	if len(findings) == 0 {
+		t.Fatalf("expected findings: %v", rejected)
+	}
+	if code, _ := findings[0].(map[string]any)["code"].(string); code != "snapshot_mismatch" {
+		t.Fatalf("findings: %v", findings)
+	}
+
+	preview := map[string]any{"preview": true, "imported": true, "plan": map[string]any{
+		"schemaVersion": "0.1", "id": "p1", "snapshotId": snap["id"],
+		"operations": []any{map[string]any{"id": "op1", "revision": 1, "action": "rename", "targetIds": []string{file["id"].(string)}, "newName": "b.txt", "decision": "approved"}},
+	}}
+	raw, _ = json.Marshal(preview)
+	res, err = http.Post(srv.URL+"/api/plan", "application/json", strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := readJSON(t, res)
+	if shown["ok"] != true {
+		t.Fatalf("preview: %v", shown)
+	}
+	if reviewItem(t, shown, 0)["status"] != "Pending" {
+		t.Fatalf("preview must strip approval: %v", shown)
+	}
+	res, err = http.Get(srv.URL + "/api/snapshot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	still := readJSON(t, res)
+	if _, ok := still["review"]; ok {
+		t.Fatalf("preview must not persist: %v", still["review"])
+	}
+
+	raw, _ = json.Marshal(preview["plan"])
+	res, err = http.Post(srv.URL+"/api/plan", "application/json", strings.NewReader(string(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readJSON(t, res)
+	if reviewItem(t, saved, 0)["status"] != "Pending" {
+		t.Fatalf("imported approval stored: %v", saved)
+	}
+	res, err = http.Get(srv.URL + "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := readJSON(t, res)
+	if st["executionEnabled"] != false {
+		t.Fatalf("execution must stay off: %v", st)
+	}
+}
+
+func firstFile(t *testing.T, snap map[string]any) map[string]any {
+	t.Helper()
+	nodes, _ := snap["nodes"].([]any)
+	for _, raw := range nodes {
+		n, _ := raw.(map[string]any)
+		if n["kind"] == "file" {
+			return n
+		}
+	}
+	t.Fatalf("no file in snapshot: %v", snap["nodes"])
+	return nil
+}
+
+func findProposed(t *testing.T, raw any, id string) map[string]any {
+	t.Helper()
+	list, _ := raw.([]any)
+	for _, item := range list {
+		n, _ := item.(map[string]any)
+		if n["id"] == id {
+			return n
+		}
+	}
+	t.Fatalf("id %s missing from proposed: %v", id, raw)
+	return nil
+}
+
+func TestPreflightAndDryRun(t *testing.T) {
+	isolateConfig(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(root, "Inbox"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	snap := waitSnapshot(t, srv.URL)
+	file := firstFile(t, snap)
+	rootN := firstFolder(t, snap)
+	from := file["path"].(string)
+	body := `{"imported":false,"items":[` +
+		`{"id":"mkdir","i":0,"from":"People","to":` + jsonString(rootN["path"].(string)+"/People") + `,"type":"New","status":"Approved","action":"create","newName":"People","destinationParentId":` + jsonString(rootN["id"].(string)) + `,"targetIds":["people"],"revision":1},` +
+		`{"id":"move","i":1,"from":` + jsonString(from) + `,"to":` + jsonString(rootN["path"].(string)+"/People/"+file["name"].(string)) + `,"type":"Move","status":"Approved","destinationParentId":"people","targetIds":[` + jsonString(file["id"].(string)) + `],"revision":1},` +
+		`{"id":"skip","i":2,"from":` + jsonString(from) + `,"to":` + jsonString(rootN["path"].(string)+"/Inbox/"+file["name"].(string)) + `,"type":"Move","status":"Pending","destinationParentId":` + jsonString(folderNamed(snap, "Inbox")["id"].(string)) + `,"targetIds":[` + jsonString(file["id"].(string)) + `],"revision":1}` +
+		`]}`
+	res, err = http.Post(srv.URL+"/api/plan", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readJSON(t, res)
+	if saved["planId"] == nil {
+		t.Fatalf("plan: %v", saved)
+	}
+
+	before := map[string]fileStamp{}
+	stampTree(t, root, before)
+	res, err = http.Post(srv.URL+"/api/preflight", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pf := readJSON(t, res)
+	if pf["ok"] != true || pf["executionEnabled"] != false || pf["runnable"] != float64(2) {
+		t.Fatalf("preflight: %v", pf)
+	}
+	steps, _ := pf["steps"].([]any)
+	if len(steps) != 2 {
+		t.Fatalf("unapproved must be excluded: %v", pf["steps"])
+	}
+	if steps[0].(map[string]any)["operationId"] != "mkdir" || steps[1].(map[string]any)["operationId"] != "move" {
+		t.Fatalf("order: %v", steps)
+	}
+
+	res, err = http.Post(srv.URL+"/api/dry-run", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	sum := waitDryRun(t, srv.URL)
+	if sum["ok"] != true || sum["dryRun"] != true || sum["executionEnabled"] != false {
+		t.Fatalf("dry-run: %v", sum)
+	}
+	assertTree(t, root, before)
+	if _, err := os.Stat(filepath.Join(root, "People")); !os.IsNotExist(err) {
+		t.Fatal("dry-run created People")
+	}
+	hist, err := api.store.ListHistory(saved["planId"].(string))
+	if err != nil || len(hist) != 2 {
+		t.Fatalf("journal: %d %v", len(hist), err)
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("changed"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err = http.Get(srv.URL + "/api/preflight")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stale := readJSON(t, res)
+	if stale["ok"] != false {
+		t.Fatalf("stale preflight should fail: %v", stale)
+	}
+
+	res, err = http.Get(srv.URL + "/api/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	st := readJSON(t, res)
+	if st["executionEnabled"] != false {
+		t.Fatalf("execution must stay off: %v", st)
+	}
+}
+
+func firstFolder(t *testing.T, snap map[string]any) map[string]any {
+	t.Helper()
+	nodes, _ := snap["nodes"].([]any)
+	for _, raw := range nodes {
+		n, _ := raw.(map[string]any)
+		if n["kind"] == "folder" && (n["parentId"] == nil || n["parentId"] == "") {
+			return n
+		}
+	}
+	t.Fatalf("no root folder: %v", snap["nodes"])
+	return nil
+}
+
+func folderNamed(snap map[string]any, name string) map[string]any {
+	nodes, _ := snap["nodes"].([]any)
+	for _, raw := range nodes {
+		n, _ := raw.(map[string]any)
+		if n["kind"] == "folder" && n["name"] == name {
+			return n
+		}
+	}
+	return map[string]any{}
+}
+
+func waitDryRun(t *testing.T, base string) map[string]any {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		res, err := http.Get(base + "/api/dry-run")
+		if err != nil {
+			t.Fatal(err)
+		}
+		body := readJSON(t, res)
+		if body["running"] != true {
+			sum, _ := body["summary"].(map[string]any)
+			if sum == nil {
+				t.Fatalf("dry-run finished without summary: %v", body)
+			}
+			return sum
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for dry-run")
+	return nil
+}
+
+type fileStamp struct {
+	mod  int64
+	size int64
+	data string
+}
+
+func stampTree(t *testing.T, dir string, out map[string]fileStamp) {
+	t.Helper()
+	err := filepath.Walk(dir, func(path string, info os.FileInfo, err error) error {
+		if err != nil || info.IsDir() {
+			return err
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		out[path] = fileStamp{mod: info.ModTime().UnixNano(), size: info.Size(), data: string(b)}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertTree(t *testing.T, dir string, before map[string]fileStamp) {
+	t.Helper()
+	after := map[string]fileStamp{}
+	stampTree(t, dir, after)
+	if len(after) != len(before) {
+		t.Fatalf("tree changed: %d -> %d", len(before), len(after))
+	}
+	for path, a := range before {
+		if after[path] != a {
+			t.Fatalf("mutated %s", path)
+		}
+	}
+}
+
+func TestActivityAndReportAfterDryRun(t *testing.T) {
+	isolateConfig(t)
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "a.txt"), []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	api := newAPI(t, nil)
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{"path":`+jsonString(root)+`}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	snap := waitSnapshot(t, srv.URL)
+	file := firstFile(t, snap)
+	from := file["path"].(string)
+	to := strings.TrimSuffix(from, file["name"].(string)) + "b.txt"
+	body := `{"imported":false,"items":[{"id":"op1","i":0,"from":` + jsonString(from) + `,"to":` + jsonString(to) + `,"type":"Rename","status":"Approved","note":"clearer name","revision":1,"targetIds":[` + jsonString(file["id"].(string)) + `]}]}`
+	res, err = http.Post(srv.URL+"/api/plan", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	saved := readJSON(t, res)
+	if saved["planId"] == nil {
+		t.Fatalf("plan: %v", saved)
+	}
+	res, err = http.Post(srv.URL+"/api/dry-run", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusAccepted {
+		t.Fatal(res.Status, readJSON(t, res))
+	}
+	_ = res.Body.Close()
+	sum := waitDryRun(t, srv.URL)
+	if sum["dryRun"] != true {
+		t.Fatalf("dry-run: %v", sum)
+	}
+
+	res, err = http.Get(srv.URL + "/api/activity")
+	if err != nil {
+		t.Fatal(err)
+	}
+	act := readJSON(t, res)
+	assertAudit(t, act, from, to, saved["planId"].(string))
+
+	res, err = http.Get(srv.URL + "/api/report")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep := readJSON(t, res)
+	assertAudit(t, rep, from, to, saved["planId"].(string))
+	if rep["format"] != "DirectoryDoctor execution report" {
+		t.Fatalf("format: %v", rep["format"])
+	}
+
+	res, err = http.Post(srv.URL+"/api/execute", "application/json", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusNotFound && res.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("execute must stay absent: %s", res.Status)
+	}
+	_ = res.Body.Close()
+}
+
+func assertAudit(t *testing.T, body map[string]any, from, to, planID string) {
+	t.Helper()
+	if body["dryRun"] != true {
+		t.Fatalf("dryRun: %v", body)
+	}
+	if body["executionEnabled"] != false {
+		t.Fatalf("executionEnabled: %v", body)
+	}
+	if body["recoverable"] != false {
+		t.Fatalf("recoverable: %v", body)
+	}
+	recovery, _ := body["recovery"].(string)
+	if !strings.Contains(recovery, "Dry-run steps cannot be rolled back") {
+		t.Fatalf("recovery: %v", recovery)
+	}
+	if body["planId"] != planID {
+		t.Fatalf("planId: %v", body["planId"])
+	}
+	events, _ := body["events"].([]any)
+	var journal, decision, note bool
+	for _, raw := range events {
+		e, _ := raw.(map[string]any)
+		kind, _ := e["kind"].(string)
+		if kind == "journal" {
+			journal = true
+			if e["from"] != from || e["to"] != to {
+				t.Fatalf("journal paths: %v", e)
+			}
+			if e["dryRun"] != true {
+				t.Fatalf("journal dryRun: %v", e)
+			}
+			if e["at"] == nil || e["at"] == "" {
+				t.Fatalf("journal timestamp: %v", e)
+			}
+			if e["recoverable"] != false {
+				t.Fatalf("journal recoverable: %v", e)
+			}
+		}
+		if kind == "decision" && e["decision"] == "approved" {
+			decision = true
+			if e["from"] != from || e["to"] != to {
+				t.Fatalf("decision paths: %v", e)
+			}
+		}
+		if kind == "note" && e["note"] == "clearer name" {
+			note = true
+		}
+	}
+	if !journal || !decision || !note {
+		t.Fatalf("expected journal+decision+note: %v", events)
+	}
+}
+
+func TestScanRequiresPath(t *testing.T) {
+	isolateConfig(t)
+	api := newAPI(t, nil)
+	api.cfg.LastDirectory = ""
+	srv := httptest.NewServer(api.Handler())
+	t.Cleanup(srv.Close)
+	res, err := http.Post(srv.URL+"/api/scan", "application/json", strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.StatusCode != http.StatusBadRequest {
+		t.Fatal(res.Status)
+	}
+}
+
+func jsonString(s string) string {
+	b, _ := json.Marshal(s)
+	return string(b)
+}
+
+func readJSON(t *testing.T, res *http.Response) map[string]any {
+	t.Helper()
+	defer res.Body.Close()
+	var m map[string]any
+	if err := json.NewDecoder(res.Body).Decode(&m); err != nil {
+		t.Fatal(err)
+	}
+	return m
+}

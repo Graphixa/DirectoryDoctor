@@ -1,0 +1,23 @@
+{
+  "schemaVersion": "0.1",
+  "id": "example",
+  "snapshotId": "snap-example-folder-a",
+  "operations": [
+    {
+      "id": "op-rename-letters",
+      "revision": 1,
+      "action": "rename",
+      "targetIds": ["n-letters"],
+      "newName": "Correspondence",
+      "decision": "pending"
+    },
+    {
+      "id": "op-move-offer",
+      "revision": 1,
+      "action": "move",
+      "targetIds": ["n-offer"],
+      "destinationParentId": "n-inbox",
+      "decision": "pending"
+    }
+  ]
+}

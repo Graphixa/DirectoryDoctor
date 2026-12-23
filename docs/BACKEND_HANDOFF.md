@@ -22,7 +22,7 @@ Start by feeding a synthetic Go snapshot through [PreviewPlan](../internal/plann
 | from, to and files | Derive from node parent links, names and relative descendants. Go counts the root in AffectedNodes. The UI file count excludes folders. |
 | Move + Rename | One move with destinationParentId and newName. PreviewPlan currently returns the destination parent for moves. Join the intended leaf name once. |
 | New | A missing ancestor needs an explicit creation dependency. Demo exports synthesise destination parents, so node presence in the demo packet alone cannot establish existence. |
-| Merge | Currently a Checklists fixture. Go and the v0.1 schema lack merge and create-folder actions. Keep these blocked for live data pending model support. |
+| Merge | Checklists fixture in the demo. Go `merge`/`create` and planner `unresolved_conflict` block live merges until choices exist. |
 | block and note | Map planner errors by operation ID, surface global errors separately and persist notes independently of decision enums. |
 
 ## Before using real paths

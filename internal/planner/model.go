@@ -5,7 +5,6 @@ package planner
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -37,6 +36,15 @@ const (
 	Rename        Action = "rename"
 	Archive       Action = "archive"
 	MoveSelection Action = "move_selection"
+	Create        Action = "create"
+	Merge         Action = "merge"
+)
+
+// Merge conflict choices. There is no overwrite option.
+const (
+	KeepBoth = "both"
+	Leave    = "leave"
+	Skip     = "skip"
 )
 
 type Decision string
@@ -51,21 +59,25 @@ const (
 type Operation struct {
 	ID     string `json:"id"`
 	Action Action `json:"action"`
-	// TargetIDs contains one ID for move, rename, and archive.
-	// For move_selection, it contains the explicitly selected children/files.
+	// TargetIDs is one snapshot ID for move, rename, archive, and merge.
+	// Create uses one new folder ID that is not in the snapshot.
+	// move_selection lists explicitly selected children; no ancestor+descendant pairs.
 	TargetIDs           []string          `json:"targetIds"`
 	DestinationParentID string            `json:"destinationParentId,omitempty"`
 	NewName             string            `json:"newName,omitempty"`
 	ExpectedRevisions   map[string]string `json:"expectedRevisions,omitempty"`
-	Decision            Decision          `json:"decision"`
+	// Choices maps an incoming relative path to both/leave/skip. Unresolved collisions block the merge.
+	Choices  map[string]string `json:"choices,omitempty"`
+	Decision Decision          `json:"decision"`
 	// A revision to this operation invalidates any previously recorded approval.
 	Revision int `json:"revision"`
 }
 
 type Plan struct {
-	ID         string      `json:"id"`
-	SnapshotID string      `json:"snapshotId"`
-	Operations []Operation `json:"operations"`
+	SchemaVersion string      `json:"schemaVersion,omitempty"`
+	ID            string      `json:"id"`
+	SnapshotID    string      `json:"snapshotId"`
+	Operations    []Operation `json:"operations"`
 }
 
 type Severity string
@@ -80,6 +92,7 @@ type Finding struct {
 	Severity    Severity `json:"severity"`
 	Code        string   `json:"code"`
 	Message     string   `json:"message"`
+	Hint        string   `json:"hint,omitempty"`
 }
 
 type Preview struct {
@@ -174,112 +187,38 @@ func (idx indexed) countSubtree(id string) int {
 	return count
 }
 
+func validName(s string) bool {
+	return s != "" && !strings.ContainsAny(s, `/\`) && s != "." && s != ".."
+}
+
+func leafName(op Operation, original string) string {
+	if op.NewName != "" {
+		return op.NewName
+	}
+	return original
+}
+
+func (op Operation) excluded() bool {
+	return op.Decision == Rejected
+}
+
 // PreviewPlan is read-only: it validates inputs and produces visual-review data.
 // It does not mutate the snapshot, disk, cloud or plan.
 func PreviewPlan(s Snapshot, p Plan) ([]Preview, []Finding) {
-	result := []Preview{}
-	findings := []Finding{}
-	if s.ID == "" || p.SnapshotID != s.ID {
-		return result, []Finding{{Severity: Error, Code: "snapshot_mismatch", Message: "plan must refer to this snapshot"}}
-	}
-	idx, err := index(s)
-	if err != nil {
-		return result, []Finding{{Severity: Error, Code: "invalid_snapshot", Message: err.Error()}}
-	}
-	ids := map[string]bool{}
-	touched := map[string]string{}
-	for _, op := range p.Operations {
-		if op.ID == "" || ids[op.ID] {
-			findings = append(findings, Finding{op.ID, Error, "duplicate_operation", "operation ID missing or duplicated"})
-			continue
-		}
-		ids[op.ID] = true
-		valid := true
-		issue := func(code, msg string) { findings = append(findings, Finding{op.ID, Error, code, msg}); valid = false }
-		if op.Revision < 1 {
-			issue("invalid_revision", "operation revision must be positive")
-		}
-		if op.Decision != "" && op.Decision != Pending && op.Decision != Approved && op.Decision != Rejected && op.Decision != ChangesRequested {
-			issue("invalid_decision", "unknown review decision")
-		}
-		switch op.Action {
-		case Move, Rename, Archive, MoveSelection:
-		default:
-			issue("unknown_action", "action has no preview support")
-		}
-		if len(op.TargetIDs) == 0 {
-			issue("missing_targets", "operation requires a target")
-		}
-		if op.Action != MoveSelection && len(op.TargetIDs) != 1 {
-			issue("target_count", "operation requires exactly one target")
-		}
-		if op.Action == Rename && (op.NewName == "" || strings.ContainsAny(op.NewName, `/\`) || op.NewName == "." || op.NewName == "..") {
-			issue("invalid_name", "rename requires a single valid name")
-		}
-		if (op.Action == Move || op.Action == Archive || op.Action == MoveSelection) && op.DestinationParentID == "" {
-			issue("missing_destination", "operation requires a destination folder")
-		}
-		destination := idx.byID[op.DestinationParentID]
-		if op.Action != Rename && destination.Kind != Folder {
-			issue("invalid_destination", "destination must exist and be a folder")
-		}
-		sourcePaths := []string{}
-		affected := 0
-		seenTargets := map[string]bool{}
-		for _, id := range op.TargetIDs {
-			if seenTargets[id] {
-				issue("duplicate_target", "target repeated in operation")
-				continue
-			}
-			seenTargets[id] = true
-			n, ok := idx.byID[id]
-			if !ok {
-				issue("missing_target", fmt.Sprintf("target %q does not exist", id))
-				continue
-			}
-			if op.Action != Rename && n.Provider != destination.Provider {
-				issue("cross_provider", "cross-provider moves require an explicit copy/verify/delete plan")
-			}
-			if op.Action != Rename && idx.under(id, op.DestinationParentID) {
-				issue("cycle", "cannot move a folder into itself or a descendant")
-			}
-			if previous, exists := touched[id]; exists {
-				issue("conflicting_operation", "target also changed by "+previous)
-			} else {
-				touched[id] = op.ID
-			}
-			if expected, exists := op.ExpectedRevisions[id]; exists && expected != n.Revision {
-				issue("stale_source", "source revision differs from approved snapshot")
-			}
-			sourcePaths = append(sourcePaths, idx.path(id))
-			affected += idx.countSubtree(id)
-		}
-		if op.Action == MoveSelection {
-			for i := range op.TargetIDs {
-				for j := range op.TargetIDs {
-					if i != j && idx.under(op.TargetIDs[i], op.TargetIDs[j]) {
-						issue("nested_selection", "selection includes ancestor and descendant; choose only highest-level targets")
-					}
-				}
-			}
-		}
-		if valid {
-			dest := ""
-			if op.Action == Rename {
-				n := idx.byID[op.TargetIDs[0]]
-				dest = idx.path(n.ParentID) + "/" + op.NewName
-			} else {
-				dest = idx.path(op.DestinationParentID)
-				if len(op.TargetIDs) == 1 {
-					dest += "/" + idx.byID[op.TargetIDs[0]].Name
-				}
-			}
-			result = append(result, Preview{OperationID: op.ID, Action: op.Action, Sources: sourcePaths, Destination: strings.TrimPrefix(dest, "/"), AffectedNodes: affected, Decision: op.Decision})
-		}
-	}
-	// Stable visual ordering irrespective of map iteration.
-	sort.SliceStable(findings, func(i, j int) bool { return findings[i].OperationID < findings[j].OperationID })
-	return result, findings
+	previews, _, findings := evaluate(s, p)
+	return previews, findings
+}
+
+// ProposedTree is a pure Snapshot+Plan projection. It never touches the filesystem.
+func ProposedTree(s Snapshot, p Plan) ([]Node, []Finding) {
+	_, nodes, findings := evaluate(s, p)
+	return nodes, findings
+}
+
+// ExcludeOperation maps UI Exclude onto the existing rejected decision.
+func ExcludeOperation(op Operation) Operation {
+	op.Decision = Rejected
+	return op
 }
 
 // ReviseOperation resets approval whenever its content changes. An executor may

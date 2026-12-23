@@ -1,0 +1,44 @@
+{
+  "schemaVersion": "0.1",
+  "id": "snap-example-folder-a",
+  "root": "FolderA",
+  "created": "2026-12-23T00:00:00Z",
+  "provider": "local",
+  "nodes": [
+    {
+      "id": "n-root",
+      "name": "FolderA",
+      "kind": "folder",
+      "path": "FolderA"
+    },
+    {
+      "id": "n-letters",
+      "parentId": "n-root",
+      "name": "Letters",
+      "kind": "folder",
+      "path": "FolderA/Letters"
+    },
+    {
+      "id": "n-offer",
+      "parentId": "n-letters",
+      "name": "offer.docx",
+      "kind": "file",
+      "path": "FolderA/Letters/offer.docx",
+      "size": 1024
+    },
+    {
+      "id": "n-inbox",
+      "parentId": "n-root",
+      "name": "Inbox",
+      "kind": "folder",
+      "path": "FolderA/Inbox"
+    },
+    {
+      "id": "n-archive",
+      "parentId": "n-root",
+      "name": "Archive",
+      "kind": "folder",
+      "path": "FolderA/Archive"
+    }
+  ]
+}

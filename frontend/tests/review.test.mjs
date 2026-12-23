@@ -24,6 +24,37 @@ function launch() {
   return {document,click,run:code=>window.eval(code)}
 }
 
+test('native trees skip demo Checklists and Diff pairs by operation not basename',()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=true
+    nodes.splice(0,nodes.length,
+      {id:'hr',kind:'folder',path:'HR',name:'HR'},
+      {id:'g',kind:'folder',path:'HR/Guides',name:'Guides'},
+      {id:'f',kind:'folder',path:'HR/Forms',name:'Forms'},
+      {id:'ga',kind:'file',path:'HR/Guides/Admin.docx',name:'Admin.docx'},
+      {id:'fa',kind:'file',path:'HR/Forms/Admin.docx',name:'Admin.docx'},
+      {id:'src',kind:'folder',path:'Docs/Checklists',name:'Checklists'},
+      {id:'dst',kind:'folder',path:'Docs/Forms/Checklists',name:'Checklists'}
+    )
+    byPath.clear();nodes.forEach(n=>byPath.set(n.path,n))
+    proposed.splice(0,proposed.length,...nodes)
+    data=[
+      {type:'Move',from:'HR/Guides',to:'HR/Pool/Guides',files:['Admin.docx'],block:false,i:0,id:'op-guides',status:'Pending',note:'',targetIds:['g']},
+      {type:'Move',from:'HR/Forms',to:'HR/Pool/Forms',files:['Admin.docx'],block:false,i:1,id:'op-forms',status:'Pending',note:'',targetIds:['f']},
+      {type:'Merge',from:'Docs/Checklists',to:'Docs/Forms/Checklists',files:['A.docx'],block:true,i:2,id:'op-merge',status:'Pending',note:'',targetIds:['src'],choices:{}}
+    ]
+    rebuildCurrentFolders()
+    after=false;diffMode=false;page=1;draw()
+  `)
+  const app=document.getElementById('app').textContent
+  assert.equal(app.includes('Document Library'),false)
+  assert.ok(app.includes('Checklists'))
+  run('diffMode=true;draw()')
+  const admins=[...document.querySelectorAll('.aligned')].filter(r=>r.textContent.includes('Admin.docx'))
+  assert.equal(admins.length,2)
+})
+
 test('aligned rows keep new parents, dual actions and inherited file labels distinct',()=>{
   const {document,click} = launch()
   click('Folder tree')
@@ -61,6 +92,52 @@ test('merge waits for a choice and preserves both files',()=>{
   assert.ok(run('mergePlan(data[5]).result.includes("Onboarding (2).docx")'))
 })
 
+test('skip omits incoming from dest and does not retain it as leave',()=>{
+  const {run,click}=launch()
+  run(`
+    workspace.native=true
+    snapshotId=''
+    nodes.splice(0,nodes.length,
+      {id:'src',kind:'folder',path:'In/A',name:'A'},
+      {id:'dst',kind:'folder',path:'Out/A',name:'A'},
+      {id:'sf',kind:'file',path:'In/A/x.txt',name:'x.txt'},
+      {id:'df',kind:'file',path:'Out/A/x.txt',name:'x.txt'},
+      {id:'se',kind:'file',path:'In/A/y.txt',name:'y.txt'},
+      {id:'nested',kind:'file',path:'In/A/Sub/z.txt',name:'z.txt'},
+      {id:'had',kind:'file',path:'Out/A/Sub/z.txt',name:'z.txt'}
+    )
+    data=[{type:'Move',from:'In/A',to:'Out/A',files:['x.txt','y.txt','Sub/z.txt'],block:true,i:0,id:'op',status:'Pending',note:'',why:'',targetIds:['src'],choices:{}}]
+    idx=0;page=0;draw()
+  `)
+  click('Merge folders')
+  assert.ok(run('data[0].block'))
+  click('Skip')
+  const p=JSON.parse(run('JSON.stringify(mergePlan(data[0]))'))
+  assert.equal(p.skipped.includes('x.txt'),true)
+  assert.equal(p.left.includes('x.txt'),false)
+  assert.equal(p.result.includes('x.txt'),true)
+  assert.equal(p.renamed.some(n=>n.toLowerCase().startsWith('x (')),false)
+  assert.equal(p.result.includes('y.txt'),true)
+  assert.ok(run('data[0].block'))
+  run(`
+    const nested=[...document.querySelectorAll('.warn')].find(w=>w.textContent.includes('Sub/z.txt'))
+    ;[...nested.querySelectorAll('button')].find(b=>b.textContent.includes('Leave incoming in source')).click()
+  `)
+  assert.ok(!run('data[0].block'))
+  assert.ok(run('mergePlan(data[0]).left.includes("Sub/z.txt")'))
+  assert.ok(!run('mergePlan(data[0]).skipped.includes("Sub/z.txt")'))
+  assert.equal(run('data[0].choices["x.txt"]'),'skip')
+  assert.equal(run('data[0].choices["Sub/z.txt"]'),'leave')
+})
+
+test('browser demo still boots without a desktop bridge',()=>{
+  const {run}=launch()
+  assert.equal(run('workspace.native'),false)
+  assert.equal(run('data.length'),12)
+  assert.equal(run('relativeFromDisplay("D:\\\\Work\\\\HR\\\\Letters","D:\\\\Work","D:\\\\Work\\\\HR","HR")'),'HR/Letters')
+  assert.equal(run('relativeFromDisplay("C:\\\\Nope","D:\\\\Work","D:\\\\Work\\\\HR","HR")'),null)
+})
+
 test('schema matches repository and import cannot authorise a change',()=>{
   const {run,click}=launch()
   const schema=JSON.parse(readFileSync(new URL('../../docs/plan.schema.json',import.meta.url)))
@@ -71,4 +148,69 @@ test('schema matches repository and import cannot authorise a change',()=>{
   assert.equal(run('data.length'),4)
   assert.throws(()=>run('parsePlan(JSON.stringify({...example,snapshotId:"wrong"}))'))
   assert.equal(run('example.operations[0].decision="approved";parsePlan(JSON.stringify(example))[0].status'),'Pending')
+})
+
+test('native review plan offers dry run not live execute',()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=true
+    data=[{type:'Rename',from:'HR/a.txt',to:'HR/b.txt',files:[],block:false,i:0,id:'op1',status:'Approved',note:'',why:''}]
+    done=false
+    summaryPlan()
+  `)
+  const t=document.getElementById('modal').textContent
+  assert.ok(t.includes('Dry run'))
+  assert.equal(t.includes('Simulate approved changes'),false)
+  assert.equal(t.includes('Execute'),false)
+})
+
+test('browser demo still simulates approved changes',()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=false
+    data.forEach(d=>{d.status='Approved';d.block=false})
+    done=false
+    summaryPlan()
+  `)
+  const t=document.getElementById('modal').textContent
+  assert.ok(t.includes('Simulate approved changes'))
+  assert.equal(t.includes('Dry run'),false)
+})
+
+test('demo activity empty state and settings categories',()=>{
+  const {document,click}=launch()
+  click('Activity')
+  const activity=document.getElementById('app').textContent
+  assert.ok(activity.includes('Review a change to see your decisions here.'))
+  assert.ok(activity.includes('Download JSON'))
+  click('Settings')
+  const settings=document.getElementById('app').textContent
+  assert.ok(settings.includes('File operations'))
+  assert.ok(settings.includes('Safety'))
+  assert.ok(settings.includes('About'))
+  assert.ok(settings.includes('Export directory tree'))
+  assert.ok(settings.includes('Import change plan'))
+  assert.equal(settings.includes('Appearance'),false)
+})
+
+test('native activity labels dry-run journal rows as not recoverable',()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=true
+    activity={dryRun:true,recoverable:false,recovery:'No files were changed. Dry-run steps cannot be rolled back because nothing moved.',events:[{kind:'journal',at:'2026-01-01T00:00:00Z',action:'rename',from:'HR/a.txt',to:'HR/b.txt',status:'ok',dryRun:true,recoverable:false},{kind:'decision',status:'Approved',decision:'approved',from:'HR/a.txt',to:'HR/b.txt'}]}
+    page=2;draw()
+  `)
+  const t=document.getElementById('app').textContent
+  assert.ok(t.includes('Dry-run'))
+  assert.ok(t.includes('HR/a.txt'))
+  assert.ok(t.includes('HR/b.txt'))
+  assert.ok(t.includes('Not recoverable'))
+  assert.ok(t.includes('cannot be rolled back'))
+  assert.equal(t.includes('completed move'),false)
+})
+
+test('LLM instructions stay in sync with the export guide',()=>{
+  const md=readFileSync(new URL('../../docs/LLM_INSTRUCTIONS.md',import.meta.url),'utf8')
+  const {run}=launch()
+  assert.ok(md.includes(run('guide')))
 })

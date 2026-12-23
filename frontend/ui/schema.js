@@ -49,7 +49,9 @@ const schema={
               "move",
               "move_selection",
               "rename",
-              "archive"
+              "archive",
+              "create",
+              "merge"
             ]
           },
           "targetIds": {
@@ -68,6 +70,12 @@ const schema={
             "type": "string"
           },
           "expectedRevisions": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "choices": {
             "type": "object",
             "additionalProperties": {
               "type": "string"
@@ -99,6 +107,20 @@ const schema={
             "else": {
               "required": [
                 "destinationParentId"
+              ]
+            }
+          },
+          {
+            "if": {
+              "properties": {
+                "action": {
+                  "const": "create"
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "newName"
               ]
             }
           }

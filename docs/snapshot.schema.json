@@ -1,0 +1,48 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/Graphixa/DirectoryDoctor/blob/main/docs/snapshot.schema.json",
+  "title": "DirectoryDoctor directory snapshot (draft)",
+  "description": "Immutable inventory of a workspace. File contents are never included.",
+  "type": "object",
+  "required": ["schemaVersion", "id", "root", "created", "nodes"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "0.1" },
+    "id": { "type": "string", "minLength": 1 },
+    "root": { "type": "string", "minLength": 1 },
+    "created": { "type": "string", "minLength": 1 },
+    "provider": { "type": "string" },
+    "errors": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["path", "message"],
+        "additionalProperties": false,
+        "properties": {
+          "path": { "type": "string" },
+          "message": { "type": "string" }
+        }
+      }
+    },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "name", "kind", "path"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "minLength": 1 },
+          "parentId": { "type": "string" },
+          "name": { "type": "string", "minLength": 1 },
+          "kind": { "enum": ["folder", "file"] },
+          "path": { "type": "string" },
+          "size": { "type": "integer", "minimum": 0 },
+          "modTime": { "type": "string" },
+          "revision": { "type": "string" },
+          "attrs": { "type": "array", "items": { "type": "string" } },
+          "error": { "type": "string" }
+        }
+      }
+    }
+  }
+}
