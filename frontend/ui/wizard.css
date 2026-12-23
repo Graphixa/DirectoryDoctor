@@ -36,3 +36,6 @@
 .flow #strategyField[hidden]{display:none}
 .flow #strategy{min-height:110px}
 .flow #strategyHelp{display:block;margin-bottom:12px}
+.duplicateList{max-height:400px;overflow:auto}
+.duplicate{background:#edf8f4;border-left:3px solid #087966;padding:14px;margin:10px 0;color:#183c34;overflow-wrap:anywhere}
+.duplicate p{margin:8px 0}

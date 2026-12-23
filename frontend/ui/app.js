@@ -104,8 +104,8 @@ function mergePanel(d){
  const kinds=workspace.native?['both','leave','skip']:['both','leave']
  const labels=workspace.native?['Keep both','Leave incoming in source','Skip']:['Keep both','Leave incoming in source']
  const choices=files.map((f,i)=>had.some(e=>e.toLowerCase()===f.toLowerCase())?
- '<div class="warn"><b>'+esc(f)+'</b> exists in both folders. Contents may differ.'+(done?'':'<div class="flex wrap">'+kinds.map((v,j)=>btn((picked(f,i,v)?'✓ ':'')+labels[j],"mergeEdit('choose',"+i+",'"+v+"')",picked(f,i,v)?'green':'')).join('')+'</div>')+'</div>':'').join('')
- return '<div class="combine"><h3>Merge preview</h3><small>'+had.length+' existing files · '+files.length+' incoming files · No overwrites</small>'+choices+
+ '<div class="warn"><b>'+esc(f)+'</b> exists in both folders.'+mergeComparison(d,f,i)+(done?'':'<div class="flex wrap">'+kinds.map((v,j)=>btn((picked(f,i,v)?'✓ ':'')+labels[j],"mergeEdit('choose',"+i+",'"+v+"')",picked(f,i,v)?'green':'')).join('')+'</div>')+'</div>':'').join('')
+ return '<div class="combine"><h3>Merge preview</h3><small>'+had.length+' existing files · '+files.length+' incoming files · No overwrites</small>'+(workspace.native?'<p class="muted">Compare bytes reads the two files locally. Synced files may download. Recycle Bin previews are separate from merge decisions.</p>':'')+choices+
  '<p class="muted">'+(p.pending.length?'Choose how to handle each matching file before approval.':p.left.length?'Source folder retained with '+p.left.map(esc).join(', '):'The empty source folder disappears after the merge.')+'</p>'+
  (p.renamed.length?'<p class="good">Incoming copy saved as '+p.renamed.map(esc).join(', ')+'</p>':'')+
  '<div class="tree"><div class="row root">'+icon('folder')+title+' · '+p.result.length+' files'+(p.pending.length?' so far':'')+'</div>'+branch(p.result)+'</div>'+(done?'':btn('Cancel merge',"mergeEdit('Move')",'plain'))+'</div>'

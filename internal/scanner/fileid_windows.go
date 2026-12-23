@@ -51,7 +51,7 @@ func platformAttrs(_ string, info os.FileInfo) []string {
 	if a&attrReparse != 0 {
 		out = append(out, "reparse")
 	}
-	if a&(attrRecallOnDataAccess|attrRecallOnOpen|attrUnpinned) != 0 {
+	if a&(attrRecallOnDataAccess|attrRecallOnOpen|attrUnpinned|windows.FILE_ATTRIBUTE_OFFLINE) != 0 {
 		out = append(out, "cloud")
 	}
 	return out

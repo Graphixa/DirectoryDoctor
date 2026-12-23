@@ -126,6 +126,7 @@ func (a *API) Handler() http.Handler {
 	mux.HandleFunc("GET /api/settings/models", a.getModels)
 	mux.HandleFunc("POST /api/directory", a.postDirectory)
 	mux.HandleFunc("POST /api/scan", a.postScan)
+	mux.HandleFunc("POST /api/duplicates", a.postDuplicates)
 	mux.HandleFunc("GET /api/scan", a.getScan)
 	mux.HandleFunc("POST /api/scan/cancel", a.postCancel)
 	mux.HandleFunc("GET /api/snapshot", a.getSnapshot)
@@ -1279,4 +1280,36 @@ func writePlanErr(w http.ResponseWriter, findings []planner.Finding) {
 		"error":    map[string]string{"code": "invalid_plan", "message": msg},
 		"findings": findings,
 	})
+}
+
+// Only snapshot IDs are accepted. This endpoint cannot move or remove files.
+func (a *API) postDuplicates(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		SnapshotID string   `json:"snapshotId"`
+		Scope      []string `json:"scope"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil || len(req.Scope) == 0 {
+		writeErr(w, 400, "scope", "Select files from a current scan.")
+		return
+	}
+	a.mu.Lock()
+	s := a.snap
+	a.mu.Unlock()
+	if s == nil || s.ID != req.SnapshotID {
+		writeErr(w, 409, "snapshot", "Scan changed. Check again.")
+		return
+	}
+	report, err := scanner.CheckDuplicates(r.Context(), s, req.Scope)
+	if err != nil {
+		writeErr(w, 400, "comparison", "Local comparison interrupted or folder unavailable.")
+		return
+	}
+	a.mu.Lock()
+	current := a.snap == s
+	a.mu.Unlock()
+	if !current {
+		writeErr(w, 409, "snapshot", "Scan changed. Check again.")
+		return
+	}
+	writeJSON(w, 200, report)
 }

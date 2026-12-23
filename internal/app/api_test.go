@@ -2,6 +2,7 @@ package app
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"log/slog"
@@ -1245,5 +1246,35 @@ func TestGeneratedConflictReturnsPendingRepair(t *testing.T) {
 	body := w.Body.String()
 	if w.Code != 400 || !strings.Contains(body, "repairPlan") || !strings.Contains(body, "conflicting_operation") || strings.Count(body, `"decision":"pending"`) != 2 {
 		t.Fatal(w.Code, body)
+	}
+}
+
+func TestDuplicateComparisonScope(t *testing.T) {
+	isolateConfig(t)
+	api := newAPI(t, nil)
+	dir := t.TempDir()
+	for _, name := range []string{"a", "b", "c"} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("match"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	s, err := scanner.Scan(context.Background(), scanner.Options{Root: dir})
+	if err != nil {
+		t.Fatal(err)
+	}
+	api.snap = &s
+	post := func(snapshot string) *httptest.ResponseRecorder {
+		raw, _ := json.Marshal(map[string]any{"snapshotId": snapshot, "scope": []string{s.Nodes[1].ID, s.Nodes[2].ID}})
+		w := httptest.NewRecorder()
+		api.Handler().ServeHTTP(w, httptest.NewRequest("POST", "/api/duplicates", strings.NewReader(string(raw))))
+		return w
+	}
+	if w := post("wrong"); w.Code != 409 {
+		t.Fatal(w.Code)
+	}
+	w := post(s.ID)
+	var report scanner.DuplicateCheck
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &report) != nil || report.Checked != 2 || len(report.Pairs) != 1 {
+		t.Fatal(w.Code, w.Body.String())
 	}
 }

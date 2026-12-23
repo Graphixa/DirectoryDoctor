@@ -50,7 +50,7 @@ Wails v3 requires **Go 1.26+**. `go.mod` is bumped and `GOTOOLCHAIN=auto` downlo
 - [x] Metadata: id, parent, name, relative path, kind, size, mtime, attrs, revision, errors
 - [x] Progress, cancel, depth/exclude options
 - [x] Skip symlink/junction targets (no walk outside the workspace, no cycles)
-- [x] Do not open file contents (avoids cloud hydration)
+- [x] Ordinary scans do not open file contents (avoids cloud hydration)
 - [x] Immutable in-memory snapshot
 - [x] UI hydrates nodes + export; review queue stays empty until import
 
@@ -154,3 +154,8 @@ Provider interface is deferred until a second backend exists. Local disk is the 
 ### Planning method and live brief
 - [x] Use the same background method in connected AI and exported packages. Test the browser copy against PLANNING_SKILL.md.
 - [x] Render the exact goal for the current style, rules, context and visibility. Custom requires an explicit strategy for AI planning. Manual import remains available.
+
+### Local duplicate review
+- [x] Keep ordinary scans metadata-only. Allow an explicit local content check limited to selected snapshot IDs. Compare matching sizes by SHA-256 and byte streams. Show dry-run Recycle Bin recommendations separately from merge decisions. Keep execution disabled.
+- [x] Include mixed policy, procedure, checklist, form and register guidance in the common planning method.
+- [ ] Before live recycling, verify capabilities, protected locations, retention, file identities and bytes again. Require a separate approval and recovery journal. Never fall back to permanent deletion.

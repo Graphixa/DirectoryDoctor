@@ -600,3 +600,35 @@ test('blank custom strategy stops a paid call while preserving manual import',as
  run("chooseMethod('import')")
  assert.ok(run("!!document.getElementById('json')"))
 })
+
+test('local comparison distinguishes older copies and preserves merge decisions',async()=>{
+ const {run,document}=launch()
+ run(`
+ workspace.native=true;step=0;page=4
+ nodes.splice(0,nodes.length,
+ {id:'r',kind:'folder',path:'HR'},
+ {id:'s',parentId:'r',kind:'folder',path:'HR/Old'},
+ {id:'t',parentId:'r',kind:'folder',path:'HR/New'},
+ {id:'a',parentId:'s',kind:'file',path:'HR/Old/Checklist.docx',size:20},
+ {id:'b',parentId:'t',kind:'file',path:'HR/New/Checklist.docx',size:20},
+ {id:'h',parentId:'t',kind:'file',path:'HR/New/.hidden',size:20})
+ data=[{i:0,from:'HR/Old',to:'HR/New',type:'Merge',files:['Checklist.docx'],block:true,why:'Test',status:'Pending',choices:{}}]
+ window.fetch=async(url,opts)=>{
+  window.called=[url,JSON.parse(opts.body)]
+  return {ok:true,text:async()=>JSON.stringify({pairs:[{a:'b',b:'a',older:'a'}],checked:2,skipped:0})}
+ }
+ draw()
+ `)
+ await run('compareFiles()')
+ assert.equal(run('called[0]'),'/api/duplicates')
+ assert.equal(run("called[1].scope.join()"),'a,b')
+ assert.match(document.querySelector('.duplicate').textContent,/Recycle Bin preview · HR\/Old/)
+ run('jump(0)')
+ assert.match(document.querySelector('#detail').textContent,/Byte-for-byte match/)
+ assert.equal(run('data[0].block'),true)
+ assert.equal(run('Object.keys(data[0].choices).length'),0)
+ assert.doesNotMatch(run('buildPacket().text'),/Recycle Bin preview/)
+ run("planPrefs.exclude='HR/Old'")
+ await run('compareFiles(0)')
+ assert.match(document.querySelector('#detail').textContent,/Both paths must be visible/)
+})

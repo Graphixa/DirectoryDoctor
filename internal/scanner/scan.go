@@ -1,5 +1,5 @@
 // Package scanner builds immutable, read-only directory snapshots.
-// It never opens file contents and never follows symlink or junction targets.
+// Scan never opens file contents or follows links. CheckDuplicates is a separate opt-in read.
 package scanner
 
 import (

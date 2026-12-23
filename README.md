@@ -68,3 +68,11 @@ GPL-3.0. See [LICENSE](LICENSE).
 5. Review pending changes in Diff. Check the destination and contents of every affected folder before approval. The app remains a simulation.
 
 See [planning instructions](docs/LLM_INSTRUCTIONS.md) and the [plan schema](docs/plan.v0.2.schema.json).
+
+## Exact duplicates (desktop only)
+
+After a scan, select **Plan → Check exact duplicates**. Alternatively use **Compare bytes locally** for a matching relative path in Merge preview. The last comparison replaces previous results. The ordinary scan remains metadata-only. This optional check reads the contents of visible same-size candidates. Sync providers may download files. Empty files, recognised placeholders, links and inaccessible or changed files are skipped. Use file visibility and exclusions to limit the check.
+
+DirectoryDoctor verifies matching SHA-256 fingerprints by comparing bytes. The local report identifies the earlier modification time as a Recycle Bin candidate. Ties at snapshot precision require manual review. Each match is relative to the newest copy in its group. Identical contents do not imply identical retention requirements, links or permissions. No file bytes or fingerprints enter the AI package.
+
+The Recycle Bin indication is a point-in-time preview only. It does not change the merge plan, fulfil a collision decision or delete anything. Archive remains a distinct retention move. Live recycling requires provider-specific support and a fresh comparison before any write.
