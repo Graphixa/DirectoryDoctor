@@ -12,8 +12,8 @@ const planLimit = 1 << 20
 
 var importHints = map[string]string{
 	"too_large":             "Keep the plan under 1 MB.",
-	"invalid_json":          "Return only a v0.1 change plan with id, snapshotId and operations. Do not import the directory tree.",
-	"schema_version":        "Use schemaVersion \"0.1\".",
+	"invalid_json":          "Return only a supported change plan with id, snapshotId and operations. Do not import the directory tree.",
+	"schema_version":        "Use schemaVersion 0.1 or 0.2.",
 	"missing_id":            "Set a unique plan id.",
 	"empty_plan":            "Add at least one operation.",
 	"snapshot_mismatch":     "Export a fresh directory tree and copy snapshotId exactly.",
@@ -54,10 +54,10 @@ func ParsePlanJSON(raw []byte) (Plan, []Finding) {
 		return Plan{}, []Finding{importFinding("", "invalid_json", msg)}
 	}
 	var extra json.RawMessage
-	if err := dec.Decode(&extra); err != io.EOF && err != nil {
+	if err := dec.Decode(&extra); err != io.EOF {
 		return Plan{}, []Finding{importFinding("", "invalid_json", "Plan JSON is invalid.")}
 	}
-	if p.SchemaVersion != SchemaV01 {
+	if p.SchemaVersion != SchemaV01 && p.SchemaVersion != "0.2" {
 		return p, []Finding{importFinding("", "schema_version", "Unsupported schema version.")}
 	}
 	if strings.TrimSpace(p.ID) == "" {
@@ -68,6 +68,26 @@ func ParsePlanJSON(raw []byte) (Plan, []Finding) {
 	}
 	if len(p.Operations) == 0 {
 		return p, []Finding{importFinding("", "empty_plan", "Provide a non-empty list of operations.")}
+	}
+	if p.SchemaVersion == "0.2" {
+		created := map[string]string{}
+		for _, op := range p.Operations {
+			if op.Decision == "" || op.Revision < 1 || op.Choices != nil || op.ExpectedRevisions != nil || len([]rune(op.Reason)) > 500 || (op.Risk != "" && op.Risk != "low" && op.Risk != "medium" && op.Risk != "high") {
+				return p, []Finding{importFinding(op.ID, "invalid_json", "Invalid 0.2 operation metadata.")}
+			}
+			parent := created[op.DestinationParentID]
+			if (parent != "" && (len(op.DependsOn) != 1 || op.DependsOn[0] != parent)) || (parent == "" && len(op.DependsOn) > 0) {
+				return p, []Finding{importFinding(op.ID, "dependency", "List the parent create operation first and reference its operation ID in dependsOn.")}
+			}
+			if op.Action == Create && len(op.TargetIDs) == 1 {
+				created[op.TargetIDs[0]] = op.ID
+			}
+		}
+		for _, op := range p.Operations {
+			if created[op.DestinationParentID] != "" && len(op.DependsOn) == 0 {
+				return p, []Finding{importFinding(op.ID, "dependency", "Create the destination before using it.")}
+			}
+		}
 	}
 	return p, nil
 }
@@ -87,6 +107,19 @@ func Import(s Snapshot, raw []byte) (Plan, []Preview, []Finding) {
 	p, findings := ParsePlanJSON(raw)
 	if len(findings) > 0 {
 		return p, nil, Annotate(findings)
+	}
+	roots := make(map[string]bool)
+	for _, n := range s.Nodes {
+		if n.ParentID == "" {
+			roots[n.ID] = true
+		}
+	}
+	for _, op := range p.Operations {
+		for _, id := range op.TargetIDs {
+			if roots[id] {
+				return Plan{}, nil, []Finding{importFinding(op.ID, "root_target", "The workspace root cannot be changed.")}
+			}
+		}
 	}
 	p = ResetDecisions(p)
 	previews, findings := PreviewPlan(s, p)

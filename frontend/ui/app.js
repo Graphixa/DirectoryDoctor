@@ -14,7 +14,7 @@ const seed=[
 ['Archive','Document Library/Old Forms','Document Library/Archive/Old Forms','Retain withdrawn forms separately.','Form A.docx|Form B.docx'],
 ['Move','Management/HR/Pay Guides','Management/HR/Remuneration/Pay Guides','Keep pay guides with remuneration tools.','Pay Scale.pdf'],
 ['Rename','HR Drive/WHS','HR Drive/Health and Safety','Expand the abbreviation for readability.','Emergency Plan.pdf|Inspection.pdf']]
-const $=id=>document.getElementById(id),esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;'),base=s=>s.split('/').pop()
+const $=id=>document.getElementById(id),esc=s=>s.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;').replaceAll("'","&#39;"),base=s=>s.split('/').pop()
 const workspace={native:false,root:'',displayPrefix:'',name:'',nodeCount:0,errorCount:0,lastDirectory:'',snapshotId:'',created:'',scan:{running:false,visited:0,errors:0},error:''}
 function win(s){return workspace.native?winNative(s):'G:\\Shared Drives\\'+s.replaceAll('/','\\')}
 function winNative(s){
@@ -79,7 +79,7 @@ function mergeEdit(mode,i,choice){
  if(workspace.native)d.files=filesOf(d)
  if(mode==='choose'){d.choices=d.choices||{};d.choices[i]=choice;if(d.files[i])d.choices[d.files[i]]=choice}
  else {d.choices={};d.type=mode;d.action=mode==='Merge'?'merge':(d.original==='Archive'?'archive':'move')}
- d.status='Pending';d.note=''
+ d.status='Pending';d.decision='pending';d.note=''
  d.block=d.type!=='Merge'||mergePlan(d).pending.length>0
  logs.unshift(esc(base(d.from))+' · '+(mode==='choose'?esc(d.files[i])+' · '+(choice==='both'?'Keep both':choice==='skip'?'Skip':'Leave in source'):mode==='Merge'?'Merge proposed':'Merge cancelled'))
  if(typeof persistReview==='function')persistReview()
@@ -140,12 +140,17 @@ function savePath(el){
  if(typeof result==='string'){el.focus();return}
  if(result.to===d.to){el.value=win(d.to);return}
  logs.unshift('Edited · '+esc(win(d.to))+' → '+esc(win(result.to)))
- d.choices={};d.to=result.to;d.status='Pending';d.note='';d.revision=(d.revision||1)+1
+ d.choices={};d.to=result.to;d.status='Pending';d.decision='pending';d.note='';d.revision=(d.revision||1)+1
  if(workspace.native){
   const dest=nodes.find(n=>n.kind==='folder'&&(n.path||'').toLowerCase()===d.to.toLowerCase())
   d.block=!!dest&&dest.path.toLowerCase()!==d.from.toLowerCase()
   d.type=d.original==='Archive'?'Archive':d.original==='New'?'New':d.from.slice(0,d.from.lastIndexOf('/'))===d.to.slice(0,d.to.lastIndexOf('/'))?'Rename':'Move'
-  if(d.action==='merge')d.action='move'
+  const parentPath=d.to.slice(0,d.to.lastIndexOf('/')).toLowerCase()
+  const parent=nodes.find(n=>n.kind==='folder'&&n.path.toLowerCase()===parentPath)
+  const created=data.find(x=>x!==d&&x.type==='New'&&x.to.toLowerCase()===parentPath)
+  d.destinationParentId=parent?.id||created?.targetIds?.[0]||''
+  d.newName=base(d.to)
+  d.action=({New:'create',Archive:'archive',Rename:'rename'})[d.type]||'move'
  }else{
   d.block=d.from===seed[5][1]&&d.to.toLowerCase()===seed[5][2].toLowerCase()
   d.type=(d.original||seed[d.i]?.[0])==='Archive'?'Archive':d.from.slice(0,d.from.lastIndexOf('/'))===d.to.slice(0,d.to.lastIndexOf('/'))?'Rename':'Move'
@@ -231,14 +236,14 @@ $('tabs').innerHTML=['All','Move','Rename','Archive',...(data.some(d=>d.type==='
 $('list').innerHTML=visible().map(d=>btn('<span class="ico '+d.type+'">'+icon(d.type)+'</span><span><b>'+esc(base(d.from))+'</b><small>'+actionText(d)+' · '+esc(d.from.split('/')[0]||'')+'</small></span><span class="push '+(d.block?'bad':'good')+'">'+(d.status==='Pending'?d.block?icon('alert'):'':d.status==='Approved'?icon('ok'):esc(d.status))+'</span>','idx='+d.i+';paint()','item '+(idx===d.i?'sel':''))).join('')||'<p class="pad">'+(workspace.native&&!data.length?'Scan a folder in Settings, then import a change plan.':'No matching changes')+'</p>'
 let d=data[idx];if(!d){$('detail').innerHTML='<div class="pad">'+btn('Show all changes','filter=\'All\';q=\'\';idx=0;draw()')+'</div>';return}
 document.querySelector('.sel')?.scrollIntoView({block:'nearest'})
-let a=d.from.split('/'),b=d.to.split('/'),j=0;while(a[j]===b[j])j++
+let a=d.from.split('/'),b=d.to.split('/'),j=0;while(j<a.length&&j<b.length&&a[j]===b[j])j++
 let path=(s,l,c)=>'<div class="path '+c+'"><b>'+l+'</b>'+esc(win(s.slice(0,j).join('/')))+'\\<mark>'+esc(s.slice(j).join('\\'))+'</mark></div>'
-$('detail').innerHTML='<div class="pad line"><div class="flex"><span class="tag '+d.type+'">'+icon(d.type)+' '+actionText(d)+'</span><h2>'+esc(base(d.from))+'</h2><small class="push">'+esc(d.status)+'</small></div><p class="'+(d.block?'warn':'muted')+'">'+(d.type==='Merge'?'Matching subfolders combine into one destination. Existing files stay intact.':!workspace.native&&d.from===seed[5][1]&&!d.block?'Destination updated. Review the revised path.':esc(d.why))+'</p></div><div class="pad">'+path(a,'−  Current path','old')+(done?path(b,'+  Proposed path','new'):editor(d))+(atTarget(d)?mergePanel(d):d.files.length?'<div class="tree"><details open><summary class="row root">'+icon('caret')+icon('folder')+esc(base(d.to))+'<small class="push">'+d.files.length+' files inside</small></summary>'+branch(d.files)+'</details></div><p class="muted">One decision covers this folder and all contents. File names stay the same.</p>':'<p class="muted">Only this file changes.</p>')+(d.note?'<p>Requested change · '+esc(d.note)+'</p>':'')+'</div><div class="foot flex">'+(done?'Simulation complete':btn('Exclude','decide(\'Excluded\')','plain')+btn('Request changes','requestEdit()')+(d.block?'':btn(icon('ok')+'Approve & next','decide(\'Approved\')','green push')))+'</div>'
+$('detail').innerHTML='<div class="pad line"><div class="flex"><span class="tag '+d.type+'">'+icon(d.type)+' '+actionText(d)+'</span><h2>'+esc(base(d.from))+'</h2><small class="push">'+esc(d.status)+'</small></div><p class="'+(d.block?'warn':'muted')+'">'+(d.type==='Merge'?'Matching subfolders combine into one destination. Existing files stay intact.':!workspace.native&&d.from===seed[5][1]&&!d.block?'Destination updated. Review the revised path.':esc(d.why))+'</p></div><div class="pad">'+(d.type==='New'?'':path(a,'−  Current path','old'))+(done?path(b,'+  Proposed path','new'):editor(d))+(atTarget(d)?mergePanel(d):d.files.length?'<div class="tree"><details open><summary class="row root">'+icon('caret')+icon('folder')+esc(base(d.to))+'<small class="push">'+d.files.length+' files inside</small></summary>'+branch(d.files)+'</details></div><p class="muted">One decision covers this folder and all contents. File names stay the same.</p>' :d.type==='New'?'<p class="muted">Create an empty folder.</p>':'<p class="muted">Only this file changes.</p>')+(d.note?'<p>Requested change · '+esc(d.note)+'</p>':'')+'</div><div class="foot flex">'+(done?'Simulation complete':btn('Exclude','decide(\'Excluded\')','plain')+btn('Request changes','requestEdit()')+(d.block?'':btn(icon('ok')+'Approve & next','decide(\'Approved\')','green push')))+'</div>'
 }
 function branch(files){let groups=new Map;for(let f of files){let [k,...r]=f.split('/');if(!groups.has(k))groups.set(k,[]);if(r.length)groups.get(k).push(r.join('/'))}return '<div class="kids">'+Array.from(groups,([k,r])=>r.length?'<details><summary class="row root">'+icon('caret')+icon('folder')+esc(k)+'</summary>'+branch(r)+'</details>':'<div class="row">'+icon('file')+esc(k)+'</div>').join('')+'</div>'}
 function openBox(title,body){$('modal').innerHTML='<h2>'+title+'</h2>'+body+btn('Close','modal.close()','plain');$('modal').showModal()}
 function requestEdit(){openBox('Request changes','<p>'+esc(base(data[idx].from))+'</p><textarea id="note" rows="4" placeholder="What should change?" aria-label="Requested changes">'+esc(data[idx].note)+'</textarea>'+btn('Save request & next','if($(\'note\').value.trim())decide(\'Revision\',$(\'note\').value.trim())','green'))}
-function decide(status,note=''){if(done)return;let d=data[idx];if(status==='Approved'&&d.block)return;d.status=status;d.note=note;if(typeof persistReview==='function')persistReview();logs.unshift(esc(base(d.from))+' · '+status+' '+esc(note));$('modal').close();let pool=visible().filter(x=>x.status==='Pending');if(!pool.length){filter='All';q='';pool=data.filter(x=>x.status==='Pending')}idx=(pool.find(x=>x.i>idx)||pool[0]||d).i;draw();if(!pool.length)summaryPlan()}
+function decide(status,note=''){if(done)return;let d=data[idx];if(status==='Approved'&&d.block)return;d.status=status;d.decision=({Approved:'approved',Excluded:'rejected',Revision:'changes_requested'})[status]||'pending';d.note=note;if(typeof persistReview==='function')persistReview();logs.unshift(esc(base(d.from))+' · '+status+' '+esc(note));$('modal').close();let pool=visible().filter(x=>x.status==='Pending');if(!pool.length){filter='All';q='';pool=data.filter(x=>x.status==='Pending')}idx=(pool.find(x=>x.i>idx)||pool[0]||d).i;draw();if(!pool.length)summaryPlan()}
 function jump(i){page=0;filter='All';q='';idx=i;$('modal').close();draw()}
 function putTree(root,path,leaf){
  const parts=(path||'').split('/').filter(Boolean)

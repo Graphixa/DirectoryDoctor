@@ -58,3 +58,13 @@ Keep real directory exports private. Do not commit customer data.
 ## Licence
 
 GPL-3.0. See [LICENSE](LICENSE).
+
+## Plan with AI
+
+1. Scan a folder in the desktop app. Open Settings → AI planning package.
+2. Enter a goal, select a style and review the preview. Folder names and your goal can still identify people even with masked filenames. Exclusions limit disclosure. Moving a parent can still affect excluded descendants.
+3. Copy or download Markdown, JSON or ZIP for an external assistant. Ask for the final plan as JSON and import it into the same snapshot. Consultative mode allows questions first.
+4. Alternatively, save an OpenAI-compatible provider, key and model in desktop Settings. Confirm the request to generate directly. This sends selected metadata and instructions to that provider and may incur charges. Direct generation asks for a final plan in one call.
+5. Review pending changes in Diff. Check the destination and contents of every affected folder before approval. The app remains a simulation.
+
+See [planning instructions](docs/LLM_INSTRUCTIONS.md) and the [plan schema](docs/plan.v0.2.schema.json).

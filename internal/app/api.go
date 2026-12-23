@@ -204,23 +204,32 @@ func (a *API) postSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	a.mu.Lock()
+	defer a.mu.Unlock()
+	cfg := a.cfg
 	if req.LLMProvider != "" {
-		a.cfg.LLMProvider = req.LLMProvider
-		if req.LLMProvider != "compatible" {
-			a.cfg.LLMBaseURL = ""
-		} else {
-			a.cfg.LLMBaseURL = strings.TrimSpace(req.LLMBaseURL)
+		cfg.LLMProvider = req.LLMProvider
+		cfg.LLMBaseURL = ""
+		if req.LLMProvider == "compatible" {
+			cfg.LLMBaseURL = strings.TrimSpace(req.LLMBaseURL)
 		}
 	} else if req.LLMBaseURL != "" {
-		a.cfg.LLMBaseURL = strings.TrimSpace(req.LLMBaseURL)
+		writeErr(w, 400, "invalid_url", "Select the compatible provider first.")
+		return
 	}
 	if req.LLMModel != "" {
-		a.cfg.LLMModel = strings.TrimSpace(req.LLMModel)
+		cfg.LLMModel = strings.TrimSpace(req.LLMModel)
 	}
-	a.modelsCacheKey = ""
-	a.modelsCache = nil
-	cfg := a.cfg
-	a.mu.Unlock()
+	oldBase, _ := resolveBase(a.cfg)
+	newBase, _ := resolveBase(cfg)
+	oldKey, keyErr := config.LLMKey()
+	if keyErr != nil {
+		writeErr(w, 500, "persist_failed", "Cannot access the credential store.")
+		return
+	}
+	if oldKey != "" && oldBase != newBase && !req.ClearKey {
+		writeErr(w, 400, "provider_changed", "Remove the saved key before changing endpoints.")
+		return
+	}
 	if req.ClearKey {
 		if err := config.ClearLLMKey(); err != nil {
 			a.Log.Error("llm key clear failed", "err", err)
@@ -238,10 +247,16 @@ func (a *API) postSettings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err := config.Save(cfg); err != nil {
+		if req.ClearKey || req.LLMAPIKey != nil {
+			_ = config.SetLLMKey(oldKey)
+		}
 		a.Log.Error("config save failed", "err", err)
 		writeErr(w, http.StatusInternalServerError, "persist_failed", "Could not save settings.")
 		return
 	}
+	a.cfg = cfg
+	a.modelsCacheKey = ""
+	a.modelsCache = nil
 	writeJSON(w, http.StatusOK, publicLLM(cfg))
 }
 
@@ -256,9 +271,8 @@ func (a *API) getModels(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"models": ids, "llmModel": model})
 		return
 	}
-	a.mu.Unlock()
-
 	key, err := config.LLMKey()
+	a.mu.Unlock()
 	if err != nil {
 		a.Log.Error("llm key read failed", "err", err)
 		writeErr(w, http.StatusInternalServerError, "persist_failed", "Could not read the stored API key.")
@@ -289,21 +303,52 @@ func (a *API) getModels(w http.ResponseWriter, r *http.Request) {
 
 func (a *API) postGenerate(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Goal string `json:"goal"`
+		Goal       string   `json:"goal"`
+		SnapshotID string   `json:"snapshotId"`
+		Scope      []string `json:"scope"`
+		Mask       bool     `json:"mask"`
+		Endpoint   string   `json:"endpoint"`
+		Model      string   `json:"model"`
 	}
-	if err := json.NewDecoder(io.LimitReader(r.Body, 64<<10)).Decode(&req); err != nil && err != io.EOF {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil && err != io.EOF {
 		writeErr(w, http.StatusBadRequest, "invalid_json", "Request is not valid JSON.")
 		return
 	}
 	a.mu.Lock()
 	snap := a.snap
 	cfg := a.cfg
+	key, err := config.LLMKey()
 	a.mu.Unlock()
 	if snap == nil {
-		writeErr(w, http.StatusNotFound, "no_snapshot", "Scan a directory first.")
+		writeErr(w, 404, "no_snapshot", "Scan a directory first.")
 		return
 	}
-	key, err := config.LLMKey()
+	base, _ := resolveBase(cfg)
+	if req.SnapshotID != "" && (req.SnapshotID != snap.ID || req.Endpoint != base || req.Model != publicLLM(cfg).LLMModel) {
+		writeErr(w, 409, "changed", "Snapshot or settings changed. Refresh before generating.")
+		return
+	}
+	filtered := *snap
+	allowed := map[string]bool{}
+	if req.Scope != nil {
+		for _, id := range req.Scope {
+			allowed[id] = true
+		}
+		filtered.Nodes = nil
+		for _, n := range snap.Nodes {
+			if !allowed[n.ID] {
+				continue
+			}
+			if req.Mask && n.Kind == "file" {
+				n.Name = "File-" + n.ID
+			}
+			filtered.Nodes = append(filtered.Nodes, n)
+		}
+		if len(filtered.Nodes) == 0 || len(filtered.Nodes) != len(allowed) {
+			writeErr(w, 400, "scope", "Invalid or empty planning scope.")
+			return
+		}
+	}
 	if err != nil {
 		a.Log.Error("llm key read failed", "err", err)
 		writeErr(w, http.StatusInternalServerError, "persist_failed", "Could not read the stored API key.")
@@ -316,9 +361,9 @@ func (a *API) postGenerate(w http.ResponseWriter, r *http.Request) {
 	a.Log.Info("llm generate started", "snapshot", snap.ID, "nodes", len(snap.Nodes), "model", cfg.LLMModel, "provider", cfg.LLMProvider)
 	ctx, cancel := context.WithTimeout(r.Context(), llmTimeout)
 	defer cancel()
-	raw, err := askLLM(ctx, cfg, key, req.Goal, snap)
+	raw, err := askLLM(ctx, cfg, key, req.Goal, &filtered)
 	if err != nil {
-		a.Log.Error("llm generate failed", "snapshot", snap.ID, "err", redact(err.Error(), key))
+		a.Log.Error("llm generate failed", "snapshot", snap.ID)
 		writeErr(w, http.StatusBadGateway, "llm_failed", redact(err.Error(), key))
 		return
 	}
@@ -329,6 +374,23 @@ func (a *API) postGenerate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	plan, _, findings := planner.Import(a.snap.Planner(), raw)
+	if len(findings) == 1 && findings[0].Code == "empty_plan" {
+		writeErr(w, 422, "empty_plan", "No changes proposed. Try a more specific goal.")
+		return
+	}
+	if req.Scope != nil {
+		for _, op := range plan.Operations {
+			if op.Action == planner.Create && len(op.TargetIDs) == 1 {
+				allowed[op.TargetIDs[0]] = true
+			}
+			for _, id := range op.TargetIDs {
+				if !allowed[id] || op.DestinationParentID != "" && !allowed[op.DestinationParentID] {
+					writeErr(w, 422, "scope", "Plan refers to a node outside the shared scope.")
+					return
+				}
+			}
+		}
+	}
 	if fatal := planner.ImportErrors(findings); len(fatal) > 0 {
 		writePlanErr(w, fatal)
 		return
@@ -667,10 +729,17 @@ func reviewItems(snap *scanner.Snapshot, plan planner.Plan, findings []planner.F
 		if rev < 1 {
 			rev = 1
 		}
+		why := "Imported proposal · Review before approving."
+		if op.Reason != "" {
+			why = op.Reason
+		}
+		if op.Risk != "" {
+			why += " · Suggested risk: " + op.Risk
+		}
 		out = append(out, storage.ReviewItem{
 			ID: op.ID, Index: len(out), From: from, To: to, Type: typ, Original: typ, Files: files,
 			Block: blocked[op.ID], Status: "Pending", Decision: "pending",
-			Why: "Imported proposal · Review before approving.", Revision: rev, Action: string(op.Action),
+			Why: why, Revision: rev, Action: string(op.Action),
 			TargetIDs: targets, DestinationParentID: op.DestinationParentID, NewName: op.NewName, Choices: op.Choices,
 		})
 	}

@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/Graphixa/DirectoryDoctor/internal/config"
+	"github.com/Graphixa/DirectoryDoctor/internal/scanner"
 )
 
 func isolateConfig(t *testing.T) {
@@ -1043,4 +1044,49 @@ func readJSON(t *testing.T, res *http.Response) map[string]any {
 		t.Fatal(err)
 	}
 	return m
+}
+
+func TestPackageGenerationAndProviderBinding(t *testing.T) {
+	isolateConfig(t)
+	api := newAPI(t, nil)
+	mock := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		raw, _ := io.ReadAll(r.Body)
+		for _, term := range []string{"schemaVersion", "dependsOn", "destinationParentId", "0.2", "File-f1"} {
+			if !strings.Contains(string(raw), term) {
+				t.Errorf("missing %s", term)
+			}
+		}
+		for _, term := range []string{"employee.pdf", "private.docx", "C:/Users", "Checklists"} {
+			if strings.Contains(string(raw), term) {
+				t.Errorf("leaked %s", term)
+			}
+		}
+		plan := `{"schemaVersion":"0.2","id":"draft","snapshotId":"s1","operations":[{"id":"a","action":"create","targetIds":["new"],"newName":"People","destinationParentId":"root","decision":"pending","revision":1},{"id":"b","action":"move","targetIds":["f1"],"destinationParentId":"new","dependsOn":["a"],"reason":"Group files","risk":"low","revision":1,"decision":"pending"}]}`
+		json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": map[string]any{"content": plan}}}})
+	}))
+	defer mock.Close()
+	api.snap = &scanner.Snapshot{ID: "s1", Nodes: []scanner.Node{
+		{ID: "root", Name: "HR", Path: "HR", Kind: "folder"},
+		{ID: "f1", Name: "employee.pdf", Path: "HR/employee.pdf", Kind: "file", ParentID: "root"},
+		{ID: "f2", Name: "private.docx", Path: "HR/private.docx", Kind: "file", ParentID: "root"},
+	}}
+	api.cfg.LLMProvider = "compatible"
+	api.cfg.LLMBaseURL = mock.URL
+	api.cfg.LLMModel = "demo"
+	if err := config.SetLLMKey("synthetic"); err != nil {
+		t.Fatal(err)
+	}
+	handler := api.Handler()
+	post := func(path, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(body)))
+		return w
+	}
+	if w := post("/api/settings", `{"llmProvider":"openai"}`); w.Code != 400 {
+		t.Fatal(w.Code)
+	}
+	w := post("/api/plan/generate", `{"goal":"Group HR","snapshotId":"s1","scope":["root","f1"],"mask":true,"model":"demo","endpoint":"`+mock.URL+`"}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "HR/People/employee.pdf") || !strings.Contains(w.Body.String(), "Group files") {
+		t.Fatal(w.Code, w.Body.String())
+	}
 }

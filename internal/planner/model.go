@@ -57,8 +57,11 @@ const (
 )
 
 type Operation struct {
-	ID     string `json:"id"`
-	Action Action `json:"action"`
+	Reason    string   `json:"reason,omitempty"`
+	Risk      string   `json:"risk,omitempty"`
+	DependsOn []string `json:"dependsOn,omitempty"`
+	ID        string   `json:"id"`
+	Action    Action   `json:"action"`
 	// TargetIDs is one snapshot ID for move, rename, archive, and merge.
 	// Create uses one new folder ID that is not in the snapshot.
 	// move_selection lists explicitly selected children; no ancestor+descendant pairs.
