@@ -10,6 +10,7 @@ function launch() {
   const {window} = new JSDOM(html, {
     runScripts:'dangerously',
     beforeParse(w) {
+      w.TextEncoder=TextEncoder;w.Blob=Blob
       w.HTMLElement.prototype.scrollIntoView = w.scrollBy = () => {}
       w.HTMLDialogElement.prototype.close = function(){ this.open=false }
       w.HTMLDialogElement.prototype.showModal = function(){ this.open=true }
@@ -341,4 +342,41 @@ test('native LLM generate stays pending and never shows a key', async ()=>{
   assert.equal(run('candidate[0].status'),'Pending')
   assert.equal(run('candidate[0].decision'),'pending')
   assert.ok(document.getElementById('result').textContent.includes('pending'))
+})
+
+test('AI package formats share a filtered tree and versioned schema',()=>{
+ const {run,click,document}=launch()
+ click('Settings')
+ assert.equal(document.querySelector('#format').value,'md')
+ assert.match(document.querySelector('#treeJson').textContent,/DirectoryDoctor AI planning package/)
+ assert.deepEqual(JSON.parse(run('JSON.stringify(planningSchema)')),JSON.parse(readFileSync(new URL('../../docs/plan.v0.2.schema.json',import.meta.url))))
+ for(const format of ['md','json','zip']){
+   const text=run("planPrefs.format='"+format+"'; planPrefs.files='Masked names';planPrefs.exclude='Management/HR/Interview Guides';buildPacket().text")
+   assert.ok(text.includes('snapshotId'))
+   assert.doesNotMatch(text,/Welcome Letter.docx|Interview Guides|Admin.docx/)
+ }
+ assert.equal(run("planPrefs.files='Folders only';buildPacket().files"),0)
+ assert.throws(()=>run("planPrefs.exclude='NoSuchFolder';buildPacket()"))
+})
+test('new parent plus dependent move works in browser and invalid dependency fails',()=>{
+ const {run}=launch()
+ run(`
+  const trial=JSON.parse(buildPacket().parts['example.plan.json'])
+  trial.snapshotId=snapshotId
+  trial.operations[0].destinationParentId=byPath.get('Management/HR').id
+  trial.operations[0].newName='New category'
+  trial.operations[1].targetIds=[byPath.get('Management/HR/Letter Templates').id]
+  window.trial=trial
+ `)
+ assert.equal(run('parsePlan(JSON.stringify(window.trial))[1].to'),'Management/HR/New category/Letter Templates')
+ run('candidate=parsePlan(JSON.stringify(window.trial));openPlan()')
+ assert.equal(run('data[0].type'),'New')
+ assert.throws(()=>run('trial.operations[1].dependsOn=["missing"];parsePlan(JSON.stringify(trial))'))
+})
+
+test('ZIP footer links to the package directory',async()=>{
+ const {run}=launch()
+ const bytes=Buffer.from(await run("zipPackage(buildPacket().parts).arrayBuffer()"))
+ assert.equal(bytes.readUInt32LE(bytes.length-22),0x06054b50)
+ assert.equal(bytes.readUInt32LE(bytes.readUInt32LE(bytes.length-6)),0x02014b50)
 })

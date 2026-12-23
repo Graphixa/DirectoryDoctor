@@ -40,7 +40,7 @@ async function api(method,path,body){
   const text=await r.text()
   let j=null
   try{j=text?JSON.parse(text):null}catch{throw Error(text||r.statusText)}
-  if(!r.ok)throw Error(j&&j.error&&j.error.message||text||r.statusText)
+  if(!r.ok)throw Object.assign(Error(j&&j.error&&j.error.message||text||r.statusText),{findings:j?.findings})
   return j
 }
 async function pickDirectory(){
@@ -142,7 +142,7 @@ function workspacePanel(){
     (workspace.root?'<div class="row root">'+icon('folder')+'<span>'+esc(workspace.root)+'</span></div><p class="muted">'+workspace.nodeCount+' entries'+(workspace.errorCount?' · '+workspace.errorCount+' skipped':'')+'</p>':'<p class="muted">Select a folder to scan. DirectoryDoctor only reads names and metadata. Nothing is moved or deleted.</p>')+
     (scan.running?'<p class="muted">Scanning… '+scan.visited+' items</p>'+btn('Cancel scan','cancelScan()','plain'):btn('Select directory','pickDirectory()','green')+(workspace.lastDirectory||workspace.root?btn('Rescan','rescanLast()','plain'):''))+
     (workspace.error?'<p class="warn">'+esc(workspace.error)+'</p>':'')+
-    '</section>'+llmPanel()+
+    '</section>'+packagePanel()+'</div><div class="settingsStack">'+llmPanel()+importPanel()+
     '<section class="panel pad"><h2>File operations</h2><p class="muted">Dry run is the only run mode. Live filesystem writes stay locked and cannot be turned on from this screen.</p>'+
     (workspace.planId&&workspace.snapshotId?btn('Dry run','startDryRun()','green'):'<p class="muted">Import and approve a plan, then run a dry run from Review plan.</p>')+
     '</section><section class="panel pad"><h2>Safety</h2><p class="muted">Execution is locked. Dry run is the only run mode.</p><p class="muted">No files were changed. Dry-run steps cannot be rolled back because nothing moved.</p>'+
@@ -210,9 +210,10 @@ function llmPanel(){
     '<p class="muted" id="llmBaseLock"'+(custom?' hidden':'')+'>'+esc(def)+'</p>'+
     '<label class="muted">API key<input id="llmKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="'+(changing?'Paste new key':'API key')+'"'+(locked?' value="'+llmKeyMask+'" readonly disabled':'')+' aria-label="LLM API key"></label>'+
     '<label class="muted">Model<select id="llmModel" aria-label="LLM model"'+(llm.hasKey?'':' disabled')+'><option value="'+esc(llm.model)+'" selected>'+esc(llm.model)+'</option></select></label>'+
+    '<label class="muted">Manual model ID (optional)<input id="manualModel" placeholder="Overrides the list when saved"></label>'+
     '<p class="muted" id="llmModelsHint">'+(llm.hasKey?'Loading models…':'Save a key first to see available models.')+'</p>'+
     '<div class="flex wrap">'+keyBtns+(llm.hasKey?btn('Remove key','clearLLM()','plain'):'')+'</div>'+
-    '<p class="muted" id="llmStatus">'+(llm.hasKey?'Key stored locally.':'No key saved.')+'</p></section>'
+    '<p class="muted" id="llmStatus">'+(llm.hasKey?'Key stored locally. Remove it before switching providers.':'No key saved.')+'</p></section>'
 }
 function changeLLM(){
   llm.changing=true
@@ -234,17 +235,18 @@ async function saveLLM(){
   const box=$('llmStatus')
   try{
     const provider=$('llmProvider').value
-    const body={llmProvider:provider,llmModel:$('llmModel').value}
+    const body={llmProvider:provider,llmModel:$('manualModel').value.trim()||$('llmModel').value}
     if(provider==='compatible')body.llmBaseURL=$('llmBaseURL')?$('llmBaseURL').value:''
     const el=$('llmKey')
     const raw=el&&!el.disabled?el.value:''
     const key=raw===llmKeyMask?'':raw.trim()
+    if(!key&&!llm.hasKey)throw Error('Enter an API key before saving.')
     if(key)body.llmAPIKey=key
     applyLLM(await api('POST','/api/settings',body))
     llm.changing=false
     llm.models=[]
     if(typeof settings==='function'&&page===3)settings()
-    else if(box)box.textContent=llm.hasKey?'Key stored locally.':'No key saved.'
+    else if(box)box.textContent=llm.hasKey?'Key stored locally. Remove it before switching providers.':'No key saved.'
   }catch(e){if(box)box.textContent=e.message}
 }
 async function clearLLM(){
@@ -273,8 +275,8 @@ async function fillLLMModels(){
     const extra=ids.includes(cur)?'':'<option value="'+esc(cur)+'" selected>'+esc(cur)+'</option>'
     sel.innerHTML=extra+ids.map(id=>'<option value="'+esc(id)+'"'+(id===cur?' selected':'')+'>'+esc(id)+'</option>').join('')
     sel.disabled=false
-    sel.size=Math.min(8,Math.max(1,sel.options.length))
-    if(hint)hint.textContent=ids.length?ids.length+' models available.':'No models returned. The saved model is still selected.'
+    sel.size=1
+    if(hint)hint.textContent=ids.length?ids.length+(ids.length===1?' model available.':' models available.'):'No models returned. The saved model is still selected.'
   }catch(e){
     if(n!==modelsReq)return
     if(hint)hint.textContent=e.message
@@ -303,7 +305,8 @@ function checkNative(d,value){
   const hit=nodes.find(n=>(n.path||'').toLowerCase()===lower)
   if(hit&&hit.kind==='file')return 'Destination already exists.'
   if(!hit&&nodes.some(n=>n.kind==='file'&&lower.startsWith((n.path||'').toLowerCase()+'/')))return 'Destination already exists.'
-  if(data.some(x=>x!==d&&(overlap(x.to)||overlap(x.from))))return 'This location conflicts with an existing folder or another change.'
+  if(d.action==='move_selection')return 'Edit a selection by revising the plan and importing it again.'
+  if(data.some(x=>x!==d&&!(x.type==='New'&&lower.startsWith(x.to.toLowerCase()+'/'))&&(overlap(x.to)||overlap(x.from))))return 'This location conflicts with an existing folder or another change.'
   return {to}
 }
 function relativeFromDisplay(raw,prefix,root,name){

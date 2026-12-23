@@ -23,11 +23,11 @@ Wails v3 requires **Go 1.26+**. `go.mod` is bumped and `GOTOOLCHAIN=auto` downlo
 ## Decisions
 
 1. **Keep classic scripts.** The approved UI uses globals and inline handlers. Desktop talks to Go over same-origin `/api/*` instead of ESM bindings.
-2. **Embed `frontend/ui`.** Browser `npm run build` still copies to `frontend/dist`. The desktop binary serves the same six-plus-one UI files.
+2. **Embed `frontend/ui`.** Browser `npm run build` still copies to `frontend/dist`. The desktop binary serves the same UI files including planning.js.
 3. **Demo vs native.** No WebView2 → existing seed data. WebView2 → empty review until a folder is scanned and a plan is imported.
 4. **No writes.** Scan uses `Lstat` / directory listing only. Execution flag is hard-coded off.
 5. **Snapshot immutability.** A finished scan is replaced as a whole; nothing mutates nodes in place.
-6. **Plan schema stays v0.1.** `create`, `merge`, and `choices` are additive. Old plans still validate.
+6. **Plans use v0.2.** Keep v0.1 imports. Support reasons, risk and dependencies on earlier folder creation operations.
 7. **In-app LLM is extra.** The brief’s AI path is export → any LLM → untrusted import. `POST /api/plan/generate` is the same import pipeline and stays pending.
 
 ## Phase checklist

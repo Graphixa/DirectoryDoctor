@@ -120,3 +120,23 @@ func planJSON(t *testing.T, snapshotID string, ops []Operation) []byte {
 	}
 	return raw
 }
+
+func TestAIParentDependency(t *testing.T) {
+	p := Plan{ID: "demo", SnapshotID: "scan-1", SchemaVersion: "0.2", Operations: []Operation{
+		{ID: "a", Revision: 1, Decision: Pending, Action: Create, TargetIDs: []string{"fresh"}, DestinationParentID: "hr", NewName: "People"},
+		{ID: "b", Revision: 1, Decision: Approved, Action: Move, TargetIDs: []string{"letters"}, DestinationParentID: "fresh", DependsOn: []string{"a"}, Reason: "Group templates", Risk: "low"},
+	}}
+	raw, _ := json.Marshal(p)
+	got, _, findings := Import(sample(), raw)
+	if len(findings) > 0 || got.Operations[1].Decision != Pending {
+		t.Fatal(findings)
+	}
+	if _, f := ParsePlanJSON(append(raw, []byte("{}")...)); len(f) == 0 {
+		t.Fatal("trailing JSON accepted")
+	}
+	p.Operations[1].DependsOn = []string{"missing"}
+	raw, _ = json.Marshal(p)
+	if _, f := ParsePlanJSON(raw); len(f) == 0 {
+		t.Fatal("bad dependency accepted")
+	}
+}

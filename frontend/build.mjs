@@ -3,6 +3,6 @@ import { copyFileSync, mkdirSync, rmSync } from 'node:fs'
 const out = new URL('./dist/', import.meta.url)
 rmSync(out, {recursive:true, force:true})
 mkdirSync(out)
-for (const file of ['index.html','app.js','schema.js','exchange.js','diff.js','diff.css','desktop.js']) {
+for (const file of ['index.html','app.js','schema.js','exchange.js','diff.js','diff.css','desktop.js','planning.js']) {
   copyFileSync(new URL('./ui/'+file, import.meta.url), new URL(file, out))
 }
