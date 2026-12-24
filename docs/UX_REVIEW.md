@@ -15,7 +15,7 @@ The dark header contains Plan, Review, Folder tree, Activity, Reset and Settings
 
 Current and Proposed show affected paths. Pending changes appear in Proposed. Blocked, excluded and returned items stay in their original locations. Selecting a labelled entry returns to its review.
 
-The orange Diff tab uses one scroll container with one grid row with a centre gutter per matched pair. An extra ancestor gets an empty cell opposite it. Branches expand together. Parent paths can repeat to preserve alignment across different destinations. Use operation identity and relative descendant paths to match entries. Never pair by basename alone.
+The orange Diff tab uses one scroll container with one grid row with a centre gutter per matched pair. An extra ancestor gets an empty cell opposite it. Branches expand together. Keep each parent path together. For moves between branches, select either endpoint to connect both rows and use Show source or Show destination to jump between them. Count the operation once per ancestor. Use operation identity and relative descendant paths to match entries. Never pair by basename alone.
 
 | Visual | Meaning |
 |---|---|

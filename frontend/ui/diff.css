@@ -64,3 +64,8 @@ button.badge:hover{text-decoration:underline}
 }
 .wide .treeAction{color:var(--ink);background:transparent;font-weight:600}
 .comparison .compareTools .badge.Recycle{text-decoration:line-through}
+.diffHead{z-index:3}
+.pinned .gutter{position:relative}
+.gutter .connector{position:absolute;left:0;z-index:2;pointer-events:none}
+.pathLinks{grid-column:1/-1;display:flex;gap:6px}
+.pathLinks button{font-size:12px;padding:3px 7px}

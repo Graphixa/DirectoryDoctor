@@ -163,5 +163,6 @@ Provider interface is deferred until a second backend exists. Local disk is the 
 ### Diff navigation and visual hierarchy
 
 - [x] Aligned rows with neutral descendants, action colours, folder counts, pink merges and separate name and badge actions.
+- [x] Group split destinations under one source folder in Diff. Link endpoints across rows and count each move once in navigation.
 - [x] Pin a single path pair by click, clear with Escape, jump through operations with Previous, Next and overview markers, and expand collapsed branches on demand.
 - [x] Toggle inherited styling, connectors and changes-only filtering. Keep the Recycle Bin preview separate until real removal operations exist.

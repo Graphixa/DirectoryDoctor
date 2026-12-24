@@ -703,3 +703,37 @@ test('aligned move includes empty folder leaves and shows inherited full paths',
  assert.match(document.querySelector('#pathPair').textContent,/People.*Letters.*Empty/)
  assert.equal(document.querySelectorAll('.connector').length,1)
 })
+
+test('Diff keeps one Risk Management branch across different destinations',()=>{
+ const {run,document,click}=launch()
+ run(`
+ workspace.native=true
+ nodes.splice(0);byPath.clear()
+ const risk='HR/Policies/4. Risk Management/'
+ add(risk+'Register.xlsx','file');add(risk+'CH-03.pdf','file');add(risk+'Policy.pdf','file')
+ add('HR/Checklists/Other.pdf','file')
+ rebuildCurrentFolders()
+ data=['Registers/Register.xlsx','Checklists/CH-03.pdf'].map((to,i)=>({
+  i,type:'Move',from:risk+base(to),to:'HR/'+to,files:[],status:'Pending'
+ }))
+ `)
+ click('Folder tree');click('Diff')
+ for(const side of ['first','last']){
+  const names=[...document.querySelectorAll('.aligned>.treeLine:'+side+'-child .nodeName')].map(el=>el.textContent)
+  for(const name of ['Policies','4. Risk Management','Register.xlsx','CH-03.pdf','Policy.pdf'])
+   assert.equal(names.filter(x=>x===name).length,1,name)
+ }
+ assert.equal(document.querySelector('.driveRow .subcount').textContent,'2 changes')
+ assert.equal(document.querySelectorAll('.minimap button').length,2)
+ const ends=[...document.querySelectorAll('.nodeName')].filter(el=>el.textContent==='CH-03.pdf')
+ ends[1].click()
+ assert.equal(document.querySelectorAll('.pinned').length,2)
+ assert.equal(document.querySelectorAll('.connector').length,1)
+ click('Show source');click('Show destination')
+ ends[0].click()
+ assert.equal(document.querySelector('.pinned'),null)
+ document.querySelector('.compareTools input').click()
+ click('Collapse all');click('↓ Next')
+ assert.equal(document.querySelectorAll('.pinned').length,2)
+ assert.equal(document.querySelector('[hidden] .pinned'),null)
+})

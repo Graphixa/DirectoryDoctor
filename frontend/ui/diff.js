@@ -47,27 +47,51 @@ function alignedTree(){
    const newOnly=op?.type==='New'&&changed
    const paths=[(newOnly?to:from).split('/'),to.split('/')]
    const names=paths.map(p=>p.pop())
-   let map=root
-   for(let i=0;i<Math.max(...paths.map(p=>p.length));i++){
-     const [a,b]=paths.map(p=>p[i]??null)
-     const fresh=b&&!currentFolders.has(paths[1].slice(0,i+1).join('/').toLowerCase())
-     const targetPath=paths[1].slice(0,i+1).join('/')
-     const sourcePath=paths[0].slice(0,i+1).join('/')
-     const create=fresh&&creations.get(targetPath.toLowerCase())
-     const left=newOnly&&fresh?null:a
-     const parent=add(map,left,b,true,null,['',fresh?'+':''])
+   // Only align through extra levels if those levels are entirely new.
+   // Existing parents must keep their own children and fold controls.
+   const [src,dst]=paths.map(p=>p.join('/').toLowerCase())
+   const extra=paths[1].slice(0,paths[0].length+1).join('/').toLowerCase()
+   const nested=dst.startsWith(src+'/')&&!currentFolders.has(extra)
+   const split=changed&&!newOnly&&(merged||src!==dst&&!nested)
+   function container(parts){
+    let map=root,path=''
+    for(const name of parts){
+     path=path?path+'/'+name:name
+     const fresh=!currentFolders.has(path.toLowerCase())
+     const parent=add(map,fresh?null:name,name,true,null,['',fresh?'+':''])
+     const create=fresh&&creations.get(path.toLowerCase())
      if(create&&!placed.has(create)){parent.op=create;placed.add(create)}
-     parent.paths=[left?sourcePath:null,b?targetPath:null]
-     parent.fresh=!!fresh
+     parent.paths=[fresh?null:path,path]
+     parent.fresh=fresh
      map=parent.children
+    }
+    return map
    }
-   const signs=changed?['−','+']:['','']
    const folder=byPath.get(from)?.kind!=='file'
    if(newOnly&&placed.has(op))return
-   const top=add(map,newOnly?null:names[0],names[1],folder,op,merged?['−','']:signs,newOnly?JSON.stringify([null,names[1],null]):opKey||undefined)
-   if(newOnly){placed.add(op);top.op=op;top.fresh=true}
-   top.paths=[newOnly?null:from,to]
-   top.affected=files.length
+   const branches=split?paths.map(container):[container(paths[1])]
+   function pair(maps,a,b,isFolder,operation,signs,identity,locations){
+    if(!split){
+     const item=add(maps[0],a,b,isFolder,operation,signs,identity)
+     item.paths=locations
+     return [item]
+    }
+    const ends=maps.map((map,i)=>{
+     const name=i?b:a
+     // Merges can retain contents at source or reuse a destination.
+     const existing=merged&&map.get(JSON.stringify([name,name,null]))
+     const item=existing||add(map,i?null:a,i?b:null,isFolder,operation,signs,identity+':'+i)
+     Object.assign(item,{side:i,paths:locations,op:operation,signs})
+     return item
+    })
+    ends[0].peer=ends[1]
+    ends[1].peer=ends[0]
+    return ends
+   }
+   const tops=pair(branches,newOnly?null:names[0],names[1],folder,op,changed?['−','+']:['',''],
+    newOnly?JSON.stringify([null,names[1],null]):opKey||undefined,[newOnly?null:from,to])
+   if(newOnly){placed.add(op);tops[0].op=op;tops[0].fresh=true}
+   for(const top of tops)top.affected=files.length
    if(!newOnly)covered.add(from)
    // The review inventory contains only files. Retain empty directory leaves too.
    if(op&&folder&&!newOnly){
@@ -78,17 +102,16 @@ function alignedTree(){
     }
    }
    for(const [src,dst,moved,empty] of files){
-     let branch=top.children
+     let branch=tops.map(t=>t.children)
      const parts=src.split('/'),target=dst.split('/')
      for(let j=0;j<parts.length;j++){
        const isFolder=empty||j<parts.length-1
        const rel=parts.slice(0,j+1).join('/')
        const common=merged&&isFolder&&had.some(f=>f.startsWith(rel+'/'))
-       const item=add(branch,parts[j],target[j],isFolder,null,moved?['−',common?'':'+']:['',''],opKey?opKey+':'+rel:undefined)
-       item.paths=[from+'/'+rel,to+'/'+target.slice(0,j+1).join('/')]
-       covered.add(item.paths[0])
-       if(!moved&&isFolder)item.signs=['','']
-       branch=item.children
+       const locations=[from+'/'+rel,to+'/'+target.slice(0,j+1).join('/')]
+       const items=pair(branch,parts[j],target[j],isFolder,null,moved?['−',common?'':'+']:['',''],opKey?opKey+':'+rel:undefined,locations)
+       covered.add(locations[0])
+       branch=items.map(t=>t.children)
      }
    }
  }
@@ -147,31 +170,37 @@ function actionChip(action){
  return typeof type==='string'?'<span class="badge '+type+'">'+type+'</span>':esc(action||'step')
 }
 function describeTree(map,inherited=''){
- let total=0
+ const total=new Set()
  for(const n of map.values()){
   const d=n.op
   n.tags=d?(d.status==='Excluded'?['Excluded']:d.status==='Revision'?['Returned']:d.block?['Conflict']:actionNames(d)):n.fresh?['New']:[]
   n.tone=colourFor(n.tags[0]||inherited)
   n.direct=!!d||n.fresh
   n.inherited=!n.direct&&!!inherited&&n.signs.some(Boolean)
-  n.count=describeTree(n.children,d&&isApplied(d)?n.tone:inherited)
-  total+=n.count+Number(!!d)
+  const changes=describeTree(n.children,d&&isApplied(d)?n.tone:inherited)
+  n.count=changes.size
+  for(const change of changes)total.add(change)
+  if(d)total.add(d)
  }
  return total
 }
-function setFold(row,open){
+function setFold(row,open,batch=false){
  const kids=row.nextElementSibling
  if(!kids?.classList.contains('pairedKids'))return
  kids.hidden=!open
  row.querySelectorAll('.fold').forEach(el=>el.setAttribute('aria-expanded',String(open)))
- if(!open&&selectedRow&&kids.contains(selectedRow))clearPair()
+ if(batch)return
+ if(selectedRow&&!open&&kids.querySelector('.pinned'))clearPair()
+ else if(selectedRow)connectPair()
 }
 function togglePair(button){
  const row=button.closest('.pair')
  setFold(row,row.nextElementSibling.hidden)
 }
 function foldAll(open){
- document.querySelectorAll('.comparison .hasKids').forEach(row=>setFold(row,open))
+ document.querySelectorAll('.comparison .hasKids').forEach(row=>setFold(row,open,true))
+ if(!open)clearPair()
+ else connectPair()
 }
 function alignedRows(map,depth=[0,0]){
  let html=''
@@ -179,18 +208,20 @@ function alignedRows(map,depth=[0,0]){
   if(diffPrefs.focus&&!n.direct&&!n.count)continue
   const d=n.op
   const index=diffRows.push(n)-1
-  if(d)changeRows.push(index)
+  n.index=index
+  if(d&&n.side!==1)changeRows.push(index)
   const foldable=n.children.size&&(!diffPrefs.focus||n.count)
   const cells=n.names.map((name,i)=>{
    if(name===null)return '<div class="gapCell" aria-hidden="true"></div>'
    const fold=foldable?'<button class="fold" aria-label="Toggle branch" aria-expanded="true" onclick="togglePair(this)">'+icon('caret')+'</button>':'<span class="spacer"></span>'
-   const tags=d||i===1?n.tags:[]
+   const endpoint=n.side===undefined||n.side===i
+   const tags=endpoint&&(d||i===1)?n.tags:[]
    const direct=tags.length>0
    const title=icon(n.folder?'folder':'file')+'<span>'+esc(name)+'</span>'
-   const label=direct||n.inherited?btn(title,'pickPair('+index+')','nodeName'):foldable?btn(title,'togglePair(this)','nodeName'):'<span class="nodeName">'+title+'</span>'
+   const label=direct||endpoint&&n.inherited?btn(title,'pickPair('+index+')','nodeName'):foldable?btn(title,'togglePair(this)','nodeName'):'<span class="nodeName">'+title+'</span>'
    const badges=tags.map(t=>d?btn(t,'jump('+d.i+')','badge '+colourFor(t)):'<span class="badge New">New</span>').join('')
    const count=n.count? n.count+' change'+(n.count===1?'':'s'):d&&n.affected?n.affected+' file'+(n.affected===1?'':'s'):''
-   return '<div class="treeLine '+(direct?'direct':n.inherited?'inherited':'')+'" style="--level:'+depth[i]+'">'+fold+label+
+   return '<div class="treeLine '+(direct?'direct':endpoint&&n.inherited?'inherited':'')+'" style="--level:'+depth[i]+'">'+fold+label+
     (count?'<small class="subcount">'+count+'</small>':'')+badges+'</div>'
   })
   const classes=['pair aligned',foldable?'hasKids':'',n.tone==='Conflict'?'hasConflict':'',depth[0]===0?'driveRow':''].join(' ')
@@ -200,33 +231,52 @@ function alignedRows(map,depth=[0,0]){
  return html
 }
 function clearPair(){
- if(selectedRow){
-  selectedRow.classList.remove('pinned')
-  selectedRow.querySelector('.gutter').replaceChildren()
-  selectedRow.querySelectorAll('button.nodeName').forEach(el=>el.setAttribute('aria-pressed','false'))
+ for(const row of document.querySelectorAll('.comparison .pinned')){
+  row.classList.remove('pinned')
+  row.querySelector('.gutter').replaceChildren()
+  row.querySelectorAll('button.nodeName').forEach(el=>el.setAttribute('aria-pressed','false'))
  }
  selectedRow=null
  if($('pathPair'))$('pathPair').textContent='Select a name to compare paths. Select a badge to review the change.'
 }
+function connectPair(){
+ if(!selectedRow?.isConnected||!diffPrefs.connections)return
+ const n=diffRows[Number(selectedRow.id.slice(4))]
+ if(!n.paths[0]||n.paths[0]===n.paths[1]||n.fresh||n.op&&!isApplied(n.op))return
+ const lane=selectedRow.querySelector('.gutter')
+ const target=n.peer?$('pair'+n.peer.index).querySelector('.gutter'):lane
+ const centre=el=>{const r=el.getBoundingClientRect();return r.top+r.height/2}
+ const delta=centre(target)-centre(lane)
+ const h=Math.abs(delta)+20,y=10-Math.min(0,delta),end=y+delta
+ lane.innerHTML=`<svg class="connector" style="top:calc(50% - ${y}px);height:${h}px" viewBox="0 0 44 ${h}" preserveAspectRatio="none" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><path d="M2 ${y} C27 ${y} 17 ${end} 41 ${end} M34 ${end-5} L41 ${end} 34 ${end+5}"/></svg>`
+}
+window.addEventListener('resize',connectPair)
+function revealEndpoint(index){
+ $('pair'+index).scrollIntoView({block:'center',inline:'nearest'})
+}
 function pickPair(index,reveal=false){
- const row=$('pair'+index),n=diffRows[index]
- if(!row||!n)return
- const clear=row===selectedRow&&!reveal
+ const row=$('pair'+index),item=diffRows[index]
+ if(!row||!item)return
+ const clear=row.classList.contains('pinned')&&!reveal
  clearPair()
  if(clear)return
- for(let parent=row.parentElement;parent?.classList.contains('pairedKids');parent=parent.parentElement){
-  if(parent.hidden)setFold(parent.previousElementSibling,true)
+ const n=item.side===1?item.peer:item
+ for(const entry of n.peer?[n,n.peer]:[n]){
+  const end=$('pair'+entry.index)
+  for(let parent=end.parentElement;parent?.classList.contains('pairedKids');parent=parent.parentElement){
+   if(parent.hidden)setFold(parent.previousElementSibling,true)
+  }
+  end.classList.add('pinned')
+  end.querySelectorAll('button.nodeName').forEach(el=>el.setAttribute('aria-pressed','true'))
  }
- selectedRow=row
- row.classList.add('pinned')
- row.querySelectorAll('button.nodeName').forEach(el=>el.setAttribute('aria-pressed','true'))
+ selectedRow=$('pair'+n.index)
+ connectPair()
  const [src,dst]=n.fresh?[null,n.paths[1]]:n.paths
- const changed=src&&dst&&src!==dst&&!n.fresh&&(!n.op||isApplied(n.op))
- if(diffPrefs.connections&&changed)row.querySelector('.gutter').innerHTML='<svg class="connector" viewBox="0 0 44 20" fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2"><path d="M2 10 C14 2 28 18 41 10 M33 6 L41 10 35 17"/></svg>'
  const path=p=>p?esc(win(p)):'—'
  $('pathPair').innerHTML='<b>From</b> <span>'+path(src)+'</span><b>To</b> <span>'+path(dst)+'</span>'+
  (n.op&&!isApplied(n.op)?'<b>Requested</b><span>'+path(n.op.to)+' · stays in place</span>':'')
- if(reveal)row.scrollIntoView({block:'center',inline:'nearest'})
+ if(n.peer)$('pathPair').innerHTML+='<div class="pathLinks">'+btn('Show source','revealEndpoint('+n.index+')')+btn('Show destination','revealEndpoint('+n.peer.index+')')+'</div>'
+ if(reveal)revealEndpoint(index)
 }
 function stepChange(dir){
  if(!changeRows.length)return
@@ -277,5 +327,5 @@ function diffView(){
  '<div id="pathPair" aria-live="polite">Select a name to compare paths. Select a badge to review the change.</div>'+
  '<div class="diffFrame"><div id="diffBox" class="diffBox '+(diffPrefs.inherited?'tint':'')+'" tabindex="0" role="region" aria-label="Aligned folder comparison"><div class="pair diffHead"><b>Current</b><div class="gutter"></div><b>Proposed</b></div>'+
  (markup||'<p class="pad muted">No changes to display.</p>')+'</div><nav class="minimap" aria-label="Jump to change">'+markers+'</nav></div>'+
- '<p class="muted">Matching items share a row. Folders may repeat to align their contents. A blank cell marks an extra level or new folder.</p></section>'
+ '<p class="muted">Matching paths share a row. Select a moved item to trace it between folders.</p></section>'
 }
