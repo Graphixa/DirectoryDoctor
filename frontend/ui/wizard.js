@@ -72,7 +72,7 @@ function directoryStep(){
  (workspace.native&&llm.hasKey?'<hr><h3>Use current preferences</h3><p class="muted">Send visible names, IDs, hierarchy and current planning context to '+esc(llm.baseURL||llmDefaultBase(llm.provider))+' using '+esc(llm.model)+' · '+esc(planPrefs.files)+' · '+esc(planPrefs.intensity)+'. API charges may apply.</p>'+btn('Quick plan',"chooseMethod('ai');generatePlan()"):''):'<p class="muted">Choose a directory to see its contents here.</p>')+'</section></div>'
 }
 function metrics(pairs){
- return '<div class="metrics">'+pairs.map(([n,label])=>'<div><strong>'+n.toLocaleString()+'</strong>'+esc(label)+'</div>').join('')+'</div>'
+ return '<div class="metrics">'+pairs.map(([n,label])=>'<div><strong>'+n.toLocaleString()+'</strong>'+(['Merge','Move','Rename','New','Archive'].includes(label)?'<span class="badge '+label+'">'+label+'</span>':esc(label))+'</div>').join('')+'</div>'
 }
 function field(key,label,values=options[key],config=false){
  const source=config?settingsDraft:planPrefs

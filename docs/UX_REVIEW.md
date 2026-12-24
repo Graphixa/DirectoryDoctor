@@ -15,17 +15,20 @@ The dark header contains Plan, Review, Folder tree, Activity, Reset and Settings
 
 Current and Proposed show affected paths. Pending changes appear in Proposed. Blocked, excluded and returned items stay in their original locations. Selecting a labelled entry returns to its review.
 
-The orange Diff tab uses one scroll container with one two-column grid row per matched pair. An extra ancestor gets a hatched empty cell opposite it. Branches expand together. Parent paths can repeat to preserve alignment across different destinations. Use operation identity and relative descendant paths to match entries. Never pair by basename alone.
+The orange Diff tab uses one scroll container with one grid row with a centre gutter per matched pair. An extra ancestor gets an empty cell opposite it. Branches expand together. Parent paths can repeat to preserve alignment across different destinations. Use operation identity and relative descendant paths to match entries. Never pair by basename alone.
 
 | Visual | Meaning |
 |---|---|
 | Dark green New | A proposed parent needs creating |
 | Blue Move and purple Rename | Show both when parent and name change |
 | Amber Archive | Relocate to an archive |
-| Teal Merge | Combine contents after conflict review |
-| Red minus and green plus | Old and new locations, including inherited effects |
+| Pink Merge | Combine contents after conflict review |
+| Orange Conflict | A blocked operation stays in place |
+| Red strikethrough | Reserved for removal, never a move or merge |
 
-Label the directly affected item once on each side. Descendants inherit colour and signs. Preserve readable names without strikethrough. A file targeted individually gets its own label.
+Label the directly affected item once on each side. Direct changes use semibold text. Inherited items stay neutral unless Colour descendants is enabled. A file targeted individually gets its own label.
+
+Select either changed name to pin a single Current-to-Proposed arrow and inspect both full paths. Select it again, click empty space or press Escape to clear. A badge opens Review. A new folder has no source connector. Previous, Next and minimap markers reveal operations inside collapsed branches. Changes only hides unchanged and inherited rows. Desktop Diff includes unaffected scan entries by default. Counts on context folders cover operations in that aligned branch.
 
 ## Settings and plan exchange
 

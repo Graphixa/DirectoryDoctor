@@ -1,41 +1,66 @@
 .tabs .diffTab{color:#9b4109;background:#fff0dd;box-shadow:inset 0 0 0 1px #ffc483}
 .tabs .diffTab.selected{background:#bc4908;color:#fff;box-shadow:none}
-.diffBox{max-height:62vh;overflow:auto;border:1px solid #d5dfe9;border-radius:9px;scrollbar-gutter:stable}
-.pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
-.pair>*+*{border-left:1px solid #d2dce7}
-.diffHead{position:sticky;top:0;background:#eaf0f6;z-index:1;font-size:15px;box-shadow:0 1px #d5dfe9}
-.diffHead b{padding:12px 15px;display:flex;flex-wrap:wrap;align-items:center;gap:8px}
-.diffHead span{font-size:13px;font-weight:500}
-.minus{color:#a32d28}.plus{color:#086444}
-.side{padding:6px 0;border-bottom:1px solid #d2dce7}
-.branches{margin-left:19px;border-left:1px solid #dce4ed}
-.treeLine,.nodeName{display:flex;align-items:center;gap:5px;font-size:14px}
-.treeLine{padding:2px 8px;min-height:34px}
-.treeLine strong{flex:none;width:12px;text-align:center}
-.treeLine .nodeName,.treeLine .fold{border:0;background:transparent;justify-content:flex-start;padding:4px 0;text-align:left;font-weight:400;min-width:0;flex-wrap:wrap;overflow-wrap:anywhere}
-.nodeName{flex:1}
-.nodeName span:first-of-type{flex:0 1 auto;min-width:0}
-.treeLine svg{width:16px;height:16px}
-.fold,.spacer{width:16px;flex:none}
+.Move,[data-tone=Move]{--ink:#2563eb;--wash:#dbeafe}
+.Rename,[data-tone=Rename]{--ink:#7c3aed;--wash:#ede9fe}
+.New,[data-tone=New]{--ink:#15803d;--wash:#dcfce7}
+.Archive,[data-tone=Archive]{--ink:#b45309;--wash:#fef3c7}
+.Merge,[data-tone=Merge]{--ink:#db2777;--wash:#fce7f3}
+.Recycle,[data-tone=Recycle]{--ink:#dc2626;--wash:#fee2e2}
+.Conflict,[data-tone=Conflict]{--ink:#c2410c;--wash:#ffedd5}
+.Neutral,[data-tone=Neutral]{--ink:#526174;--wash:#e7edf3}
+:is(.ico,.tag,.badge):is(.Move,.Rename,.Archive,.Merge,.New,.Recycle,.Conflict,.Neutral){color:var(--ink);background:var(--wash)}
+.badge,.treeLine .badge{display:inline-flex;align-items:center;flex:none;border:0;border-radius:5px;padding:1px 6px;font-size:12px;line-height:18px;font-weight:600}
+button.badge:hover{text-decoration:underline}
+.comparison{--lane:44px}
+.compareTools{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:16px 0 10px}
+.compareTools button{padding:6px 10px}
+.compareTools label,.compareTools summary{display:flex;align-items:center;gap:5px;font-size:14px;color:#46576d;cursor:pointer}
+.compareTools input{width:auto;accent-color:#087966}
+.compareTools details{position:relative;margin-left:auto}
+.compareTools details div{position:absolute;z-index:4;right:0;top:26px;display:flex;flex-wrap:wrap;gap:6px;width:210px;padding:12px;border-radius:9px;border:1px solid #d6dee9;background:white;box-shadow:0 5px 18px #142e4920}
+.compareTools summary{color:#087966;font-weight:600}
+#pathPair{display:grid;grid-template-columns:auto minmax(0,1fr);gap:2px 12px;font-size:13px;color:#526174;overflow-wrap:anywhere;align-content:center;min-height:50px;padding:5px 0}
+#pathPair:not(:has(b)){display:flex;align-items:center}
+#pathPair b{font-weight:600;color:#223750}
+.diffFrame{display:grid;grid-template-columns:minmax(0,1fr) 17px;gap:5px}
+.diffBox{overflow:auto;max-height:60vh;border:1px solid #d5dfe9;border-radius:9px;scrollbar-gutter:stable;scroll-padding-top:44px}
+.pair{display:grid;grid-template-columns:minmax(0,1fr) var(--lane) minmax(0,1fr)}
+.gutter{display:flex;align-items:center;justify-content:center;background:#f7f9fc;border-inline:1px solid #e5ebf1;color:var(--ink)}
+.diffHead{position:sticky;top:0;background:#eaf0f6;z-index:1;box-shadow:0 1px #d5dfe9}
+.diffHead b{padding:11px 16px;font-size:15px;font-weight:600}
+.diffHead .gutter{background:#eaf0f6}
+.aligned{border-bottom:1px solid #eff2f6;background:white}
+.treeLine,.nodeName{display:flex;align-items:flex-start;gap:5px;font-size:14px;line-height:21px;color:#344054;min-width:0}
+.treeLine{padding:6px 9px 6px min(25%,calc(7px + var(--level)*17px));min-height:34px;flex-wrap:wrap}
+.treeLine .nodeName,.treeLine .fold{border:0;background:transparent;justify-content:flex-start;text-align:left;padding:0;font-weight:400}
+.treeLine .nodeName{flex:1 1 72px;overflow-wrap:anywhere}
+.treeLine .nodeName span{min-width:0}
+.treeLine svg{margin-top:2px;width:16px;height:16px;flex:none}
+.treeLine .fold,.spacer{width:16px;flex:none}
 .fold[aria-expanded=true] svg{transform:rotate(90deg)}
-.side>.twig>.treeLine{background:#f4f7fa}
-.side>.twig>.treeLine .nodeName{font-weight:600}
-.treeLine.removed{background:#ffeded;color:#962c30}
-.treeLine.added{background:#e4f8ec;color:#126341}
-.treeLine:hover{box-shadow:inset 0 0 0 1px #90a7be}
-.nodeName .badge{font-size:12px;line-height:1.5;border-radius:5px;padding:0 6px;font-weight:600}
-.hold{background:#e9edf2;color:#4d5a6a}
-@media(max-width:740px){.comparison.wide{padding:8px}.branches{margin-left:6px}.treeLine{padding:3px 1px;gap:1px}.treeLine .nodeName{font-size:13px;gap:3px}.treeLine .nodeName svg{display:none}.diffHead b{padding:8px;font-size:14px;gap:2px}.diffBox{scrollbar-gutter:auto}.spacer{width:5px}}
-.aligned{border-bottom:1px solid #edf0f4}
-.aligned:hover{outline:1px solid #89a4c5;outline-offset:-1px}
-.aligned .treeLine{align-items:flex-start;padding:6px 6px 6px calc(6px + var(--level)*17px);line-height:21px}
-.aligned .treeLine:hover{box-shadow:none}
-.aligned .treeLine .nodeName,.aligned .treeLine .fold{align-items:flex-start;padding:0;line-height:21px}
-.aligned svg{margin-top:2.5px}
-.aligned .nodeName span:first-of-type{max-width:100%;flex:1 1 0}
-.aligned .nodeName .badge{margin-top:1px}
-.driveRow{background:#f4f7fa}
-.driveRow .treeLine .nodeName{font-weight:600}
-.gapCell{background:repeating-linear-gradient(135deg,#f8fafc,#f8fafc 5px,#f1f4f8 5px,#f1f4f8 6px)}
-@media(max-width:740px){.aligned .treeLine{padding-inline:calc(1px + var(--level)*5px) 2px}.aligned .nodeName span:first-of-type{flex-basis:100%}.aligned .nodeName .badge{margin-top:0}}
-.nodeName .badge.New{color:white;background:#087052}.aligned .nodeName .badge{flex:none}@media(max-width:740px){.aligned .nodeName{gap:3px}}
+.treeLine.direct .nodeName{color:var(--ink);font-weight:600}
+.treeLine.inherited .nodeName,.subcount{color:#667085}
+.tint .treeLine.inherited .nodeName{color:var(--ink);font-style:italic}
+.subcount{font-size:12px;white-space:nowrap;font-style:italic}
+.aligned[data-tone=Recycle] .direct .nodeName span{text-decoration:line-through;font-weight:400}
+.hasConflict{background:#fffaf5}
+.aligned:hover{background:#f4f8fc}
+.aligned.pinned{background:color-mix(in srgb,var(--wash) 55%,white);outline:1px solid var(--ink);outline-offset:-1px}
+.pinned .gutter{background:transparent;border-color:transparent}
+.gutter .connector{width:100%;height:20px}
+.gapCell{background:#f7f9fc}
+.minimap{position:relative;background:#eef2f7;border-radius:6px;overflow:hidden}
+.minimap button{position:absolute;left:0;width:100%;border:0;padding:0;height:10px;transform:translateY(-50%);background:linear-gradient(transparent 30%,var(--ink) 30% 70%,transparent 70%);border-radius:0}
+.minimap button:hover,.minimap button:focus-visible{background:var(--ink);z-index:2}
+@media(max-width:740px){
+ .comparison.wide{padding:8px;--lane:22px}
+ .diffBox{scrollbar-gutter:auto}
+ .treeLine{padding:4px 2px 4px min(14%,calc(2px + var(--level)*5px));gap:3px}
+ .treeLine .nodeName{font-size:13px;flex-basis:65%}
+ .treeLine .nodeName svg,.subcount{display:none}
+ .treeLine .fold,.spacer{width:12px}
+ .diffHead b{padding:8px;font-size:14px}
+ .diffFrame{grid-template-columns:minmax(0,1fr) 12px}
+}
+.wide .treeAction{color:var(--ink);background:transparent;font-weight:600}
+.comparison .compareTools .badge.Recycle{text-decoration:line-through}

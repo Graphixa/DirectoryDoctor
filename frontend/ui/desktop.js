@@ -325,7 +325,7 @@ async function fillLLMModels(){
 function renderRun(s){
   if(!s)return ''
   const checks=(s.checks||[]).map(c=>'<div class="row">'+(c.severity==='error'?'<span class="bad">':'<span class="muted">')+esc(c.code||'')+'</span> '+esc(c.message||'')+(c.operationId?' · '+esc(c.operationId):'')+'</div>').join('')
-  const steps=(s.steps||[]).map(x=>'<div class="row">'+esc(x.action||'')+' · '+esc(x.status||'')+' · '+esc(x.original||'')+' → '+esc(x.resulting||'')+(x.risk?' · '+esc(x.risk)+' risk':'')+(x.message?' · '+esc(x.message):'')+'</div>').join('')
+  const steps=(s.steps||[]).map(x=>'<div class="row">'+actionChip(x.action)+' · '+esc(x.status||'')+' · '+esc(x.original||'')+' → '+esc(x.resulting||'')+(x.risk?' · '+esc(x.risk)+' risk':'')+(x.message?' · '+esc(x.message):'')+'</div>').join('')
   return (s.ok?'<p class="muted">Ready · '+(s.runnable||0)+' approved operations</p>':'<p class="warn">Preflight found problems.</p>')+checks+steps
 }
 function checkNative(d,value){

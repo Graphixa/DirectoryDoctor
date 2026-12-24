@@ -159,3 +159,9 @@ Provider interface is deferred until a second backend exists. Local disk is the 
 - [x] Keep ordinary scans metadata-only. Allow an explicit local content check limited to selected snapshot IDs. Compare matching sizes by SHA-256 and byte streams. Show dry-run Recycle Bin recommendations separately from merge decisions. Keep execution disabled.
 - [x] Include mixed policy, procedure, checklist, form and register guidance in the common planning method.
 - [ ] Before live recycling, verify capabilities, protected locations, retention, file identities and bytes again. Require a separate approval and recovery journal. Never fall back to permanent deletion.
+
+### Diff navigation and visual hierarchy
+
+- [x] Aligned rows with neutral descendants, action colours, folder counts, pink merges and separate name and badge actions.
+- [x] Pin a single path pair by click, clear with Escape, jump through operations with Previous, Next and overview markers, and expand collapsed branches on demand.
+- [x] Toggle inherited styling, connectors and changes-only filtering. Keep the Recycle Bin preview separate until real removal operations exist.

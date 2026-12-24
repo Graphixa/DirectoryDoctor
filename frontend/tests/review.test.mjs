@@ -632,3 +632,74 @@ test('local comparison distinguishes older copies and preserves merge decisions'
  await run('compareFiles(0)')
  assert.match(document.querySelector('#detail').textContent,/Both paths must be visible/)
 })
+
+test('Diff connects either endpoint only on click and badges jump to review',()=>{
+ const {run,click,document}=launch()
+ click('Folder tree');click('Diff')
+ const row=[...document.querySelectorAll('.aligned')].find(r=>r.textContent.includes('Letter Templates'))
+ const [left,right]=row.querySelectorAll('.nodeName')
+ assert.equal(document.querySelector('.connector'),null)
+ right.click()
+ assert.equal(document.querySelectorAll('.connector').length,1)
+ assert.match(document.querySelector('#pathPair').textContent,/People.*Letters/)
+ left.click()
+ assert.equal(document.querySelector('.pinned'),null)
+ left.click()
+ document.dispatchEvent(new document.defaultView.KeyboardEvent('keydown',{key:'Escape'}))
+ assert.equal(document.querySelector('.connector'),null)
+ right.click()
+ row.querySelector('.badge').click()
+ assert.equal(run('page'),0)
+ assert.equal(run('idx'),0)
+})
+
+test('Diff overview reveals the operation and neutral descendants filter out',()=>{
+ const {run,click,document}=launch()
+ click('Folder tree');click('Diff')
+ const initial=document.querySelectorAll('.aligned').length
+ assert.ok(document.querySelector('.inherited'))
+ assert.equal(document.querySelectorAll('.minimap button').length,run('data.length'))
+ click('Collapse all')
+ document.querySelector('.minimap button').click()
+ assert.equal(document.querySelector('.pinned').closest('[hidden]'),null)
+ click('↓ Next')
+ assert.match(document.querySelector('#pathPair').textContent,/Employee Records/)
+ click('↑ Previous')
+ assert.match(document.querySelector('#pathPair').textContent,/Letter Templates/)
+ document.querySelector('.compareTools input').click()
+ assert.equal(document.querySelector('.inherited'),null)
+ assert.ok(document.querySelectorAll('.aligned').length<initial)
+})
+
+test('Diff distinguishes proposed-only folders, pink merge and untouched native entries',()=>{
+ const {run,click,document}=launch()
+ run(`
+ workspace.native=true
+ nodes.splice(0,nodes.length,{id:'r',kind:'folder',path:'HR'},{id:'f',kind:'file',path:'HR/Keep.pdf'})
+ byPath.clear();nodes.forEach(n=>byPath.set(n.path,n));rebuildCurrentFolders()
+ data=[{type:'New',from:'HR/New',to:'HR/New',files:[],i:0,status:'Pending'},{type:'Merge',from:'HR/Source',to:'HR/Target',files:[],i:1,status:'Pending'}]
+ `)
+ click('Folder tree');click('Diff')
+ assert.match(document.querySelector('#diffBox').textContent,/Keep.pdf/)
+ const added=document.querySelector('[data-tone="New"].aligned')
+ assert.ok(added.querySelector('.gapCell'))
+ added.querySelector('.nodeName').click()
+ assert.equal(added.querySelector('.connector'),null)
+ assert.ok(document.querySelector('.aligned[data-tone="Merge"] .badge.Merge'))
+})
+
+test('aligned move includes empty folder leaves and shows inherited full paths',()=>{
+ const {run,document,click}=launch()
+ run(`
+ workspace.native=true;workspace.root='D:/HR'
+ nodes.splice(0,nodes.length,{kind:'folder',path:'HR'},{kind:'folder',path:'HR/Letters'},{kind:'folder',path:'HR/Letters/Empty'})
+ byPath.clear();nodes.forEach(n=>byPath.set(n.path,n));rebuildCurrentFolders()
+ data=[{type:'Move',from:'HR/Letters',to:'HR/People/Letters',files:[],i:0,status:'Pending'}]
+ `)
+ click('Folder tree');click('Diff')
+ const inherited=document.querySelectorAll('.inherited .nodeName')
+ assert.deepEqual([...inherited].map(n=>n.textContent),['Empty','Empty'])
+ inherited[0].click()
+ assert.match(document.querySelector('#pathPair').textContent,/People.*Letters.*Empty/)
+ assert.equal(document.querySelectorAll('.connector').length,1)
+})
