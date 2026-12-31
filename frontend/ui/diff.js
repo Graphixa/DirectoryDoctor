@@ -69,7 +69,14 @@ function alignedTree(){
    }
    const folder=byPath.get(from)?.kind!=='file'
    if(newOnly&&placed.has(op))return
-   const branches=split?paths.map(container):[container(paths[1])]
+   const signs=changed?['−','+']:['','']
+   const identity=newOnly?JSON.stringify([null,names[1],null]):opKey||undefined
+   let branches
+   if(split){
+     const src=container(paths[0])
+     add(src,names[0],null,folder,op,signs,identity+':0')
+     branches=[src,container(paths[1])]
+   }else branches=[container(paths[1])]
    function pair(maps,a,b,isFolder,operation,signs,identity,locations){
     if(!split){
      const item=add(maps[0],a,b,isFolder,operation,signs,identity)
@@ -88,8 +95,7 @@ function alignedTree(){
     ends[1].peer=ends[0]
     return ends
    }
-   const tops=pair(branches,newOnly?null:names[0],names[1],folder,op,changed?['−','+']:['',''],
-    newOnly?JSON.stringify([null,names[1],null]):opKey||undefined,[newOnly?null:from,to])
+   const tops=pair(branches,newOnly?null:names[0],names[1],folder,op,signs,identity,[newOnly?null:from,to])
    if(newOnly){placed.add(op);tops[0].op=op;tops[0].fresh=true}
    for(const top of tops)top.affected=files.length
    if(!newOnly)covered.add(from)

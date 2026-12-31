@@ -56,6 +56,32 @@ test('native trees skip demo Checklists and Diff pairs by operation not basename
   assert.equal(admins.length,2)
 })
 
+test('native Diff keeps a moved file with its current parent, not the destination folder',()=>{
+  const {document,run}=launch()
+  run(`
+    workspace.native=true
+    nodes.splice(0,nodes.length,
+      {id:'hr',kind:'folder',path:'HR Drive',name:'HR Drive'},
+      {id:'pol',kind:'folder',path:'HR Drive/Policies',name:'Policies',parentId:'hr'},
+      {id:'lnk',kind:'file',path:'HR Drive/1-06.lnk',name:'1-06.lnk',parentId:'hr'}
+    )
+    byPath.clear();nodes.forEach(n=>byPath.set(n.path,n))
+    data=[{type:'Move',from:'HR Drive/1-06.lnk',to:'HR Drive/Policies/1-06.lnk',files:[],block:false,i:0,id:'op-01',status:'Pending',note:'',targetIds:['lnk']}]
+    rebuildCurrentFolders()
+    diffPrefs.focus=true
+    diffMode=true
+    page=1
+    draw()
+  `)
+  const rows=[...document.querySelectorAll('.aligned')]
+  const current=row=>row.children[0].classList.contains('gapCell')?'':row.children[0].textContent
+  const source=rows.findIndex(r=>current(r).includes('1-06.lnk'))
+  const policies=rows.findIndex(r=>current(r).includes('Policies'))
+  assert.ok(source>=0&&policies>=0&&source<policies)
+  const kids=rows[policies].nextElementSibling
+  assert.equal([...kids.querySelectorAll('.aligned')].some(r=>current(r).includes('1-06.lnk')),false)
+})
+
 test('aligned rows keep new parents, dual actions and inherited file labels distinct',()=>{
   const {document,click} = launch()
   click('Folder tree')
